@@ -13,7 +13,7 @@ const CreateAccount= () => {
   return (
     <View style={styles.container}>
   {/* Heading */}
-
+    
       <Text style={styles.subtitle}>
         Join ZameenArt to start building your dream
       </Text>
@@ -79,9 +79,8 @@ const CreateAccount= () => {
         {/* Login */}
         <Text style={styles.loginText}>
           Already have an account?{'Signup '}
-         
         </Text>
-
+<br></br>
       </View>
     </View>
   );
@@ -138,11 +137,11 @@ const styles = StyleSheet.create({
     padding: 15,
   },
   input: {
-    backgroundColor: '#4a7aa8',
+    backgroundColor: '#f7f2ee',
     borderRadius: 10,
     padding: 12,
     marginBottom: 12,
-    color: '#fff',
+    color: '#ec9441',
   },
   checkboxContainer: {
     flexDirection: 'row',
@@ -152,7 +151,7 @@ const styles = StyleSheet.create({
   checkbox: {
     width: 15,
     height: 15,
-    backgroundColor: '#ff7a00',
+    backgroundColor: '#e0ddda',
     marginRight: 8,
   },
   checkboxText: {

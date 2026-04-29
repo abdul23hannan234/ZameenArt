@@ -5,9 +5,11 @@ import About from "./About";
 import Home from "./Home";
 import EvilIcons from '@expo/vector-icons/EvilIcons';
 
+
+
 const Tab = createBottomTabNavigator();
 
-const BottomTab = () => {
+const MainTab = () => {
   return (
     <Tab.Navigator initialRouteName="Home">
       <Tab.Screen 
@@ -15,11 +17,11 @@ const BottomTab = () => {
         component={Home}
         options={{
           tabBarIcon: ({ focused, color }) => (
-            <Ionicons name="home" size={30} color="#315385" />
+            <Ionicons name="home" size={20} color="#315385" />
           ),
           headerShown: false,
-        }}
-      />
+        }} />
+        
       <Tab.Screen 
         name="About" 
         component={About}
@@ -28,10 +30,12 @@ const BottomTab = () => {
             <EvilIcons name="user" size={30} color="#315385" />
           ),
           headerShown: false,
-        }}
-      />
+        }} />
+        
+    
+
     </Tab.Navigator>
   );
 };
 
-export default BottomTab;
+export default MainTab;

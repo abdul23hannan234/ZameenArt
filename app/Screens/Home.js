@@ -1,44 +1,56 @@
 import {View,Text,TouchableOpacity ,Image, Button} from 'react-native'
-//import { CgProfile } from "react-icons/cg";
-import BottomTab from './BottomTab';
+
+import BottomTab from './MainTab';
 const Home = () =>{
     return(
         <View style={{ backgroundColor:"#315385"}}> 
               { /*Main card */}
-            <View style={{ flexDirection: "row", justifyContent: "space-between",backgroundColor:"#dfe1e4", margin:"15px",paddingBlock:"15px",borderRadius:"4%",paddingLeft:"10px"}}>
-                <Text style={{justifyContent:"screenLeft"}}>"Find creative design<br></br>Plan your Budget<br></br>
-                and grow your <br></br>Property Business<br></br> easily"</Text>
-                <Button style={{backgroundColor:"#e2a242",width:"60px",height:"30px",borderRadius:"8%",paddingRight:"10px"}}>
-                    <Text style={{color:"white",fontSize:"20px"}}>Login</Text>
-                </Button>
-            </View>
-            { /*card 1 row*/}
-            <View style={{ flexDirection: "row", justifyContent: "space-between"}}>
-                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"15px",marginRight:"5px",paddingLeft:"10px"}}>
-                <Text>2D Architecture</Text><br></br><br></br>
+            <View style={{ flexDirection: "row", justifyContent: "space-between",backgroundColor:"#dfe1e4", margin:"15px",paddingBottom:"5px",paddingTop:"10px",borderRadius:"4%",paddingLeft:"10px"}}>
+                <Text style={{justifyContent:"screenLeft"}}><br></br><br></br>"Find creative design Plan your Budget
+                and grow your Property Business easily"</Text>
+                <View style={{ flexDirection: "col", justifyContent: "space-between",width:"50%"}}>
+                <Image style={{width:"155px",height:"110px"}}
+                source={(require('../../assets/images/banner.png'))}/>
+                <TouchableOpacity
+                        onPress={() => navigation.navigate('Login')}
+                        style={{display:"flex",justifyContent:"center", alignItems: "right",padding:"5%", backgroundColor:"#e2a242", width: "70%",borderRadius:"10%",height:"25px"}}
+                    >
+                        <Text style={{textAlign: "center",color:"white",fontSize:"15px"}}>
+                        Login
+                        </Text>
+                    </TouchableOpacity>
                 </View>
-                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"5px",marginRight:"15px",paddingLeft:"10px"}}>
-                <Text>Budget Estimated </Text><br></br><br></br>
+            </View>
+            { /*card 1 row*/} 
+            <View style={{ flexDirection: "row", justifyContent: "space-between"}}>
+                <View style={{ backgroundColor:"#dfe1e4",  width: "40%",borderRadius:"5%",marginLeft:"20px",marginRight:"5px",paddingLeft:"10px"}}>
+                <Text style={{paddingTop:"4px"}}> 2D Architecture</Text><br></br>
+                <Image style={{width:"80%",height:"60%"}}
+                source={(require('../../assets/images/2D.png'))}/><br></br>
+                </View>
+                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"5px",marginRight:"20px",padding:"10px"}}>
+                <Text>Budget Estimated </Text>
+                 <Image style={{width:"100%",height:"90%"}}
+                source={(require('../../assets/images/budget.png'))}/><br></br><br></br><br></br><br></br>
                 </View>
             </View><br></br>
            { /*card 2 row*/}
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"15px",marginRight:"5px",paddingLeft:"10px"}}>
-                <Text>3D Exterior Design</Text><br></br><br></br>
+                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"20px",marginRight:"5px",padding:"5px"}}>
+                <Text>3D Exterior Design</Text>
+                 <Image style={{width:"70%",height:"80%"}}
+                source={(require('../../assets/images/3D exterior.png'))}/><br></br>
                 </View>
-                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"5px",marginRight:"15px",paddingLeft:"10px"}}>
-                <Text>3D Interior Design </Text><br></br><br></br>
+                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"5%",marginLeft:"5px",marginRight:"20px",padding:"5px"}}>
+                <Text>3D Interior Design </Text>
+                <Image style={{width:"70%",height:"80%"}}
+                source={(require('../../assets/images/3D interior.png'))}/>
+                <br></br><br></br>
+                <br></br><br></br><br></br>
                 </View>
-            </View><br></br>
-            { /*card 3 row*/}
-             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <View style={{ backgroundColor:"#dfe1e4",  width: "40%",borderRadius:"10%",marginLeft:"15px",marginRight:"5px",paddingLeft:"10px"}}>
-                <Text>Contractor</Text><br></br><br></br>
-                </View>
-                <View style={{ backgroundColor:"#dfe1e4",  width: "40%", borderRadius:"10%",marginLeft:"5px",marginRight:"15px",paddingLeft:"10px"}}>
-                <Text>Architect </Text><br></br><br></br>
-                </View>
-            </View><br></br><br></br><br></br><br></br>
+            </View><br></br><br></br>
+        
+          
         </View>
     )
 }

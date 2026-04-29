@@ -1,10 +1,11 @@
 import { Link } from 'expo-router';
 import React from 'react';
 import {View,Text,TextInput,TouchableOpacity, StyleSheet} from 'react-native';
+
 const Login = ({ navigation }) => {
   return (
       <View style={styles.overlay}>
-
+        
         <Text style={styles.title}>Welcome Back</Text>
 
         {/* Email Input */}
@@ -31,19 +32,13 @@ const Login = ({ navigation }) => {
 
      
         <TouchableOpacity
-          onPress={() => navigation.navigate('Home')}
+          onPress={() => navigation.navigate('MainTab')}
           style={styles.button}
         >
           <Text style={styles.buttonText}>Login</Text>
         </TouchableOpacity>
 
-        {/* Go to Home (extra from 2nd file) */}
-        <TouchableOpacity
-          onPress={() => navigation.navigate('Home')}
-          style={styles.button}
-        >
-          <Text style={styles.buttonText}>Go To Home</Text>
-        </TouchableOpacity>
+        
 
         {/* Signup */}
         <TouchableOpacity
@@ -51,12 +46,12 @@ const Login = ({ navigation }) => {
         >
           <Text style={styles.signup}>
            I have an account ? Signup
-          </Text><Text style={styles.signup}>
-          Create an Account
           </Text>
-        
         </TouchableOpacity>
-
+          <TouchableOpacity
+                  onPress={() => navigation.navigate('createAccount')}>
+                  <Text style={styles.Account}>Create an Account </Text>
+          </TouchableOpacity>
       </View>
   );
 };
@@ -96,6 +91,12 @@ const styles = StyleSheet.create({
 
   forgot: {
     textAlign: "right",
+    marginTop: 10,
+    color: "#f1f1f1",
+    fontWeight: "500"
+  },
+  Account: {
+    textAlign: "center",
     marginTop: 10,
     color: "#f1f1f1",
     fontWeight: "500"
