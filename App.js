@@ -1,124 +1,90 @@
-import { View, Text, Settings } from 'react-native'
-import React from 'react'
-import Login from './app/Screens/Login'
-import Home from './app/Screens/Home'
-import About from './app/Screens/About'
-import { createNativeStackNavigator } from '@react-navigation/native-stack'
-import { NavigationContainer } from '@react-navigation/native'
-import Setting from './app/Screens/Setting'
-import Signup from './app/Screens/Signup'
-import Password from './app/Screens/Password'
-import BottomTab from './app/Screens/MainTab'
-import CreateAccount from './app/Screens/CreateAccount'
-import MainTab from './app/Screens/MainTab'
-import Verification from './app/Screens/Verification'
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
+import { Provider, useDispatch, useSelector } from 'react-redux';
+import { PersistGate } from 'redux-persist/integration/react';
+import { NavigationContainer } from '@react-navigation/native';
+import AuthStack from './app/navigation/AuthStack';
+import UserStack from './app/navigation/UserStack';
+import ArchitectStack from './app/navigation/ArchitectStack';
+import { supabase } from './Supabase';
 
+import { clearSession, setProfileCompleted, setRole, setUser } from './app/redux/Slices/HomeDataSlice';
+import { persistor, store } from './app/redux/store';
 
-const Stack = createNativeStackNavigator()
+function RootNavigator() {
+  const dispatch = useDispatch();
+  const { user, role, profileCompleted } = useSelector((state) => state.home);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
 
+  const syncSession = async (session) => {
+    if (!session?.user) {
+      dispatch(clearSession());
+      return;
+    }
 
-const App = () => {
-  return (
-    <NavigationContainer style={{flex:1}}>
-       <Stack.Navigator initialRouteName='Login'>
-        
-        <Stack.Screen 
-                  options={{
-             headerShown: true,
-            headerTitle: "Login",
-            headerStyle: {
-            backgroundColor:"#315385"
-            }, headerTintColor: "#fff"
-            }}
-        
-        
-        name="Login" component={Login} />    
-        {/* <Stack.Screen name="Home" component={Home} />*/}
-          <Stack.Screen name="About" component={About} />
-          <Stack.Screen name="Setting" component={Setting} />
-          
-      <Stack.Screen 
-                  options={{
-             headerShown: true,
-            headerTitle: "Verification Code",
-            headerStyle: {
-            backgroundColor:"#315385"
-            }, headerTintColor: "#fff"
-           }}
-        name="Verification " component={Verification } /> 
+    dispatch(setUser(session.user));
+    const { data: profile, error } = await supabase
+      .from('profiles')
+      .select('role, profile_completed')
+      .eq('id', session.user.id)
+      .maybeSingle();
 
+    if (error || !profile) {
+      // The user can still choose a role after a fresh signup. The SQL trigger
+      // creates this profile record; existing test accounts need the SQL backfill.
+      dispatch(setRole(''));
+      dispatch(setProfileCompleted(false));
+      return;
+    }
 
-          {/* Buyer Stack */}
+    dispatch(setRole(profile.role));
+    dispatch(setProfileCompleted(Boolean(profile.profile_completed)));
+  };
 
-           <Stack.Screen 
-           
-            options={{
-            headerShown: true,
-            headerTitle: "ZameenArt",
-            headerStyle: {
-            backgroundColor:"#315385",
-            }, headerTintColor: "#fff",
-             fontzine:"40%",
-            }}
-            name="Home" component={Home} />
-            <Stack.Screen 
-           
-            options={{
-            headerShown: true,
-            headerTitle: "Create Account",
-            headerStyle: {
-            backgroundColor:"#315385",
-            color:"#f8cb4d"
-            }, headerTintColor: "#fff",
-             fontzine:"40%",
-            }}
-            name="CreateAccount" component={CreateAccount} />
-           <Stack.Screen 
-           
-            options={{
-            headerShown: true,
-            headerTitle: "Sign Up",
-            headerStyle: {
-            backgroundColor:"#315385"
-            }, headerTintColor: "#fff",
-             fontzine:"40%",
-             
-            }}
-            name="Signup" component={Signup} />
-            <Stack.Screen 
+  useEffect(() => {
+    let active = true;
 
-             options={{
-            headerShown: true,
-            headerTitle: "ZameenArt",
-            headerStyle: {
-            backgroundColor:"#315385"
-            }, headerTintColor: "#fff",
-             fontzine:"40%",
+    const bootstrap = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (active) {
+        await syncSession(session);
+        if (active) setIsBootstrapping(false);
+      }
+    };
 
-             }}
-            name="MainTab" component={MainTab} />
+    bootstrap();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (_event, session) => {
+        if (active) await syncSession(session);
+      }
+    );
 
-             <Stack.Screen 
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
 
-            options={{
-            headerShown: true,
-            headerTitle: "Password",
-            headerStyle: {
-            backgroundColor:"#315385"
-            }, headerTintColor: "#fff",
-             fontzine:"40%",
-            }}
-            name="Password" component={Password} />
-  
-          
-  
+  if (isBootstrapping) {
+    return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator size="large" /></View>;
+  }
 
-                                            
-
-         </Stack.Navigator>
-
-    </NavigationContainer>
-  )
+  // A signed-in user without a role must be sent to the role-selection page,
+  // not back to the splash/login flow.
+  if (!user?.id) return <AuthStack />;
+  if (!role) return <AuthStack key="select-role" initialRouteName="SelectID" />;
+  if (role === 'architect') {
+    return <ArchitectStack key={profileCompleted ? 'architect-app' : 'architect-profile'} initialRouteName={profileCompleted ? 'Amaintab' : 'CompleteProfile'} />;
+  }
+  return <UserStack />;
 }
 
-export default App;
+export default function App() {
+  return (
+    <Provider store={store}>
+      <PersistGate loading={null} persistor={persistor}>
+        <NavigationContainer><RootNavigator /></NavigationContainer>
+      </PersistGate>
+    </Provider>
+  );
+}
