@@ -1,5 +1,5 @@
--- Run this once in Supabase Dashboard > SQL Editor > New query.
--- It creates the application profile table used by Signup, Login and SelectID.
+-- Run this in Supabase Dashboard > SQL Editor > New query.
+-- It repairs the profiles table and the trigger that runs after Auth sign-up.
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -19,7 +19,6 @@ create table if not exists public.profiles (
 
 alter table public.profiles enable row level security;
 
--- These policies let a logged-in person access only their own profile.
 drop policy if exists "Users can read own profile" on public.profiles;
 create policy "Users can read own profile"
 on public.profiles for select to authenticated
@@ -36,19 +35,21 @@ on public.profiles for update to authenticated
 using (auth.uid() = id)
 with check (auth.uid() = id);
 
--- Also create a profile automatically for every new Auth user.
+-- Re-create the function because an old/broken version causes
+-- "Database error saving new user" during supabase.auth.signUp().
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer set search_path = ''
 as $$
 begin
-  insert into public.profiles (id, full_name, surname, phone)
+  insert into public.profiles (id, full_name, surname, phone, role)
   values (
     new.id,
     new.raw_user_meta_data ->> 'full_name',
     new.raw_user_meta_data ->> 'surname',
-    new.raw_user_meta_data ->> 'phone'
+    new.raw_user_meta_data ->> 'phone',
+    new.raw_user_meta_data ->> 'role'
   )
   on conflict (id) do nothing;
   return new;
@@ -60,12 +61,13 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute procedure public.handle_new_user();
 
--- Give already-created Auth users a profile too. Safe to run repeatedly.
-insert into public.profiles (id, full_name, surname, phone)
+-- Create profiles for any Auth users that already exist.
+insert into public.profiles (id, full_name, surname, phone, role)
 select
   id,
   raw_user_meta_data ->> 'full_name',
   raw_user_meta_data ->> 'surname',
-  raw_user_meta_data ->> 'phone'
+  raw_user_meta_data ->> 'phone',
+  raw_user_meta_data ->> 'role'
 from auth.users
 on conflict (id) do nothing;

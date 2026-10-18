@@ -1,14 +1,6 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  TextInput,
-  SafeAreaView,
-  StatusBar,
-  Alert,
-} from 'react-native';
+import { View, StyleSheet, TouchableOpacity, TextInput, SafeAreaView, StatusBar, Alert } from 'react-native';
+import Text from './ThemedText';
 
 const ChangePassword= () => {
   const [currentPassword, setCurrentPassword] = useState('');

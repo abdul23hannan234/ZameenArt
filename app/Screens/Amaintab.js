@@ -10,6 +10,7 @@ import FProfile from "./FProfile";
 import Chat from "./Chat";
 import Projects from "./Projects";
 import Freelancer from "./Freelancer";
+import { useTheme } from "../Theme/ThemeProvider";
 
 
 
@@ -17,20 +18,33 @@ import Freelancer from "./Freelancer";
 const Tab = createBottomTabNavigator();
 
 const BottomTab = () => {
+  const { theme, t } = useTheme();
   return (
     <Tab.Navigator
       initialRouteName="Freelancer"
+      style={{ flex: 1, minHeight: "100%" }}
       screenOptions={{
         headerShown: false,
+        sceneStyle: { flex: 1, backgroundColor: theme.background },
         tabBarActiveTintColor: "#6D4D35",
-        tabBarInactiveTintColor: "gray",}} >
+        tabBarInactiveTintColor: theme.subText,
+        tabBarStyle: {
+          backgroundColor: theme.card,
+          borderTopColor: theme.border,
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+        },
+      }} >
       {/* Freelancer Screen */}
       <Tab.Screen
         name="Freelancer"
         component={Freelancer}
         options={{
+          tabBarLabel: t("freelancer"),
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={size} color={"#6D4D35"} />
+            <Ionicons name="home" size={size} color={color} />
           ),
         }}/>
 
@@ -39,8 +53,9 @@ const BottomTab = () => {
         name="Chat"
         component={Chat}
         options={{
+          tabBarLabel: t("chat"),
           tabBarIcon: ({ color, size }) => (
-            <Entypo name="chat" size={size} color={"#6D4D35"} />
+            <Entypo name="chat" size={size} color={color} />
           ),
         }}/>
 
@@ -49,8 +64,9 @@ const BottomTab = () => {
         name="Projects"
         component={Projects}
         options={{
+          tabBarLabel: t("projects"),
           tabBarIcon: ({ color, size }) => (
-           <AntDesign name="project" size={24} color="#6D4D35" />
+           <AntDesign name="project" size={24} color={color} />
           ),
         }}/>
 
@@ -59,9 +75,10 @@ const BottomTab = () => {
         name="Profile"
         component={FProfile}
         options={{
+          tabBarLabel: t("profile"),
           tabBarIcon: ({ color, size }) => (
             <FontAwesome
-              name="user-circle-o" size={size}  color="#6D4D35" />
+              name="user-circle-o" size={size} color={color} />
           ),
         }}/> 
     </Tab.Navigator>

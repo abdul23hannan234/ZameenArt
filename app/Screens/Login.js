@@ -1,33 +1,30 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ImageBackground,
-  StyleSheet,
-  Dimensions,
-  Alert,
-  ActivityIndicator,
-} from 'react-native';
+import { View, TextInput, TouchableOpacity, ImageBackground, StyleSheet, Dimensions, Alert, ActivityIndicator } from 'react-native';
+import Text from './ThemedText';
 import { supabase } from '../../Supabase';
 import { useDispatch } from 'react-redux';
-import { setLoading, setProfileCompleted, setRole, setUser } from '../redux/Slices/HomeDataSlice';
+import { setLoading, setRole, setUser } from '../../redux/Slices/HomeDataSlice';
 
 const { width, height } = Dimensions.get('window');
 
 const Login = ({ navigation }) => {
   const dispatch = useDispatch();
 
-  // States
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  // Login Validation
+  const showError = (title, message) => {
+    setErrorMsg(`${title}: ${message}`);
+    console.log(`[Login] ${title}:`, message);
+    Alert.alert(title, message);
+  };
+
   const handleLogin = async () => {
+    setErrorMsg('');
     if (email.trim() === '' || password.trim() === '') {
-      Alert.alert('Missing details', 'Please enter your email and password.');
+      showError('Missing details', 'Please enter your email and password.');
       return;
     }
 
@@ -37,25 +34,48 @@ const Login = ({ navigation }) => {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim().toLowerCase(), password,
       });
+
+      console.log('[Login] raw response:', JSON.stringify({ data, error }, null, 2));
+
       if (error) {
-        Alert.alert('Login failed', error.message);
+        showError('Login failed', `${error.message} (status: ${error.status ?? 'n/a'}, code: ${error.code ?? 'n/a'})`);
         return;
       }
+
+      if (!data.user) {
+        showError('Login failed', 'Account could not be verified.');
+        return;
+      }
+
+      // ==========================================================
+      // Account names and roles are stored in public.users.
+      // ==========================================================
       const { data: profile, error: profileError } = await supabase
-        .from('profiles').select('role, profile_completed').eq('id', data.user.id).single();
+        .from('users')
+        .select('role')
+        .eq('id', data.user.id)
+        .single();
+
       if (profileError || !profile) {
-        await supabase.auth.signOut();
-        Alert.alert('Account setup required', 'This account has no saved profile. Run the Supabase SQL setup, then create the account again.');
+        console.log('[Login] profile fetch error:', profileError);
+        showError(
+          'Profile not found',
+          'Login hua lekin aapki profile record nahi mili. Support se rabta karein.'
+        );
         return;
       }
+
+      const role = profile.role;
+
       dispatch(setUser(data.user));
-      dispatch(setRole(profile.role));
-      dispatch(setProfileCompleted(Boolean(profile.profile_completed)));
-      if (!profile.role) {
-        navigation.replace('SelectID');
-      }
-    } catch {
-      Alert.alert('Login failed', 'Please check your internet connection and try again.');
+      dispatch(setRole(role));
+
+      // Do not navigate directly to MainTab/Amaintab: these routes live in
+      // separate role stacks. Redux updates RootNavigator, which mounts the
+      // appropriate stack reliably for both client and architect accounts.
+    } catch (error) {
+      console.log('[Login] unexpected error:', error);
+      showError('Login failed', 'Please check your internet connection and try again.');
     } finally {
       setIsSubmitting(false);
       dispatch(setLoading(false));
@@ -73,8 +93,12 @@ const Login = ({ navigation }) => {
           <Text style={styles.title}>Welcome</Text>
 
           <View style={styles.form}>
+            {errorMsg ? (
+              <View style={styles.errorBanner}>
+                <Text style={styles.errorText}>{errorMsg}</Text>
+              </View>
+            ) : null}
 
-            {/* Email Input */}
             <TextInput
               style={styles.input}
               placeholder="Enter your Email"
@@ -85,7 +109,6 @@ const Login = ({ navigation }) => {
               value={email}
               onChangeText={setEmail}/>
 
-            {/* Password Input */}
             <TextInput
               style={styles.input}
               placeholder="Enter your Password"
@@ -94,7 +117,6 @@ const Login = ({ navigation }) => {
               value={password}
               onChangeText={setPassword}/>
 
-            {/* Forgot Password */}
             <TouchableOpacity
               onPress={() => navigation.navigate('Password')}>
               <Text style={styles.forgot}>
@@ -102,7 +124,6 @@ const Login = ({ navigation }) => {
               </Text>
             </TouchableOpacity>
 
-            {/* Login Button */}
             <TouchableOpacity
               onPress={handleLogin}
               disabled={isSubmitting}
@@ -114,17 +135,15 @@ const Login = ({ navigation }) => {
               )}
             </TouchableOpacity>
 
-            {/* Signup */}
             <TouchableOpacity
-              onPress={() => navigation.navigate('Signup')} >
+              onPress={() => navigation.navigate('SelectID')} >
               <Text style={styles.signup}>
                 I have an account ? Signup
               </Text>
             </TouchableOpacity>
 
-            {/* Create Account */}
             <TouchableOpacity
-              onPress={() => navigation.navigate('Signup')}>
+              onPress={() => navigation.navigate('SelectID')}>
               <Text style={styles.Account}>
                 Create an Account
               </Text>
@@ -162,6 +181,20 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(149, 162, 189, 0.15)',
     borderRadius: 15,
     padding: 15,
+  },
+
+  errorBanner: {
+    backgroundColor: '#FDE8E8',
+    borderColor: '#E53E3E',
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 10,
+  },
+  errorText: {
+    color: '#C53030',
+    fontSize: 14,
+    fontWeight: '600',
   },
 
   input: {

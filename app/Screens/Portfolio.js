@@ -1,20 +1,11 @@
 import React, { useState } from "react";
-import {
-  SafeAreaView,
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  Image,
-  TouchableOpacity,
-  Modal,
-  TextInput,
-  ScrollView,
-  Alert,
-} from "react-native";
+import { SafeAreaView, View, StyleSheet, FlatList, Image, TouchableOpacity, Modal, TextInput, ScrollView, Alert } from 'react-native';
+import Text from './ThemedText';
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../Theme/ThemeProvider";
 
 const Portfolio = ({ navigation }) => {
+  const { theme, darkMode } = useTheme();
   const [portfolioData, setPortfolioData] = useState([
     {
       id: "1",
@@ -170,6 +161,7 @@ const Portfolio = ({ navigation }) => {
           }
           style={[
             styles.input,
+            darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text },
             multiline && styles.multilineInput,
           ]}
           multiline={multiline}
@@ -184,7 +176,7 @@ const Portfolio = ({ navigation }) => {
   const renderPortfolio = ({ item }) => {
     return (
       <TouchableOpacity
-        style={styles.card}
+        style={[styles.card, darkMode && { backgroundColor: theme.card }]}
         activeOpacity={0.9}
         onPress={() => openProject(item)} >
         <Image
@@ -231,12 +223,12 @@ const Portfolio = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
 
       {/* HEADER */}
-      <View style={styles.header}>
+      <View style={[styles.header, darkMode && { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
         <TouchableOpacity
-          style={styles.backButton}
+          style={[styles.backButton, darkMode && { backgroundColor: theme.card }]}
           onPress={() => navigation.goBack()}>
           <Ionicons
             name="arrow-back"
@@ -279,10 +271,10 @@ const Portfolio = ({ navigation }) => {
           setDetailModalVisible(false)}>
         <View style={styles.modalBackground}>
 
-          <View style={styles.modalContainer}>
+          <View style={[styles.modalContainer, darkMode && { backgroundColor: theme.background }]}>
 
             {/* MODAL HEADER */}
-            <View style={styles.modalHeader}>
+            <View style={[styles.modalHeader, darkMode && { borderBottomColor: theme.border }]}>
 
               <Text style={styles.modalTitle}>
                 {editMode

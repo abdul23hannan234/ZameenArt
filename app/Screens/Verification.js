@@ -1,13 +1,6 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ImageBackground,
-  StyleSheet,
-  Dimensions,
-} from 'react-native';
+import { View, TextInput, TouchableOpacity, ImageBackground, StyleSheet, Dimensions } from 'react-native';
+import Text from './ThemedText';
 
 const { width, height } = Dimensions.get('window');
 

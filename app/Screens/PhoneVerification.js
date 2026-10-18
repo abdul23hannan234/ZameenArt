@@ -1,18 +1,8 @@
 // phoneverification.js
 
 import React, { useState, useRef } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  SafeAreaView,
-  StatusBar,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-} from 'react-native';
+import { View, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import Text from './ThemedText';
 import { supabase } from '../../Supabase';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -38,8 +28,8 @@ const PhoneVerification = ({ navigation }) => {
       return;
     }
 
-    if (!phoneNumber.trim()) {
-      alert('Please enter your phone number');
+    if (!/^03\d{9}$/.test(phoneNumber)) {
+      alert('Enter exactly 11 digits starting with 03.');
       return;
     }
 
@@ -211,8 +201,9 @@ const PhoneVerification = ({ navigation }) => {
                   placeholder="Enter your phone number"
                   placeholderTextColor="#777777"
                   value={phoneNumber}
-                  onChangeText={setPhoneNumber}
-                  keyboardType="phone-pad"
+                  onChangeText={(value) => setPhoneNumber(value.replace(/\D/g, '').slice(0, 11))}
+                  keyboardType="number-pad"
+                  maxLength={11}
                   returnKeyType="done"
 
                   // Phone field focus hone par

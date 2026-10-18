@@ -1,59 +1,31 @@
 import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Dimensions,
-  ImageBackground,
-  StatusBar,
-} from "react-native";
-import { supabase } from '../../Supabase';
-import { useDispatch } from 'react-redux';
-import { setProfileCompleted, setRole } from '../redux/Slices/HomeDataSlice';
+import { View, StyleSheet, TouchableOpacity, Dimensions, ImageBackground, StatusBar } from 'react-native';
+import Text from './ThemedText';
 
 const { width, height } = Dimensions.get("window");
 
 const SelectID = ({ navigation }) => {
-  const dispatch = useDispatch();
-  const [selectedRole, setSelectedRole] =
-    useState("");
+  const [selectedRole, setSelectedRole] = useState("");
 
-  const saveRoleAndNavigate = async (role, destination) => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      alert('Your login session has expired. Please log in again.');
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('profiles')
-      .upsert(
-        { id: user.id, role, profile_completed: role === 'client' },
-        { onConflict: 'id' }
-      )
-      .select('id')
-      .single();
-
-    if (error || !data) {
-      alert(`Unable to save account type: ${error?.message || 'No profile row was saved.'}`);
-      return;
-    }
-    dispatch(setRole(role));
-    dispatch(setProfileCompleted(role === 'client'));
-  };
-
+  // Client select
   const handleClientPress = () => {
     setSelectedRole("client");
+
     setTimeout(() => {
-      saveRoleAndNavigate('client', 'MainTab');
+      navigation.navigate("Signup", {
+        role: "client",
+      });
     }, 200);
   };
 
-  const handleFreelancerPress = () => {
-    setSelectedRole("freelancer");
+  // Architect select
+  const handleArchitectPress = () => {
+    setSelectedRole("architect");
+
     setTimeout(() => {
-      saveRoleAndNavigate('architect', 'CompleteProfile');
+      navigation.navigate("Signup", {
+        role: "architect",
+      });
     }, 200);
   };
 
@@ -61,15 +33,19 @@ const SelectID = ({ navigation }) => {
     <View style={styles.container}>
       <StatusBar
         translucent
-        backgroundColor="transparent"/>
+        backgroundColor="transparent"
+        barStyle="light-content"
+      />
 
       <ImageBackground
         source={require("../../assets/images/bgid.jpg")}
         resizeMode="cover"
-        style={styles.background}>
+        style={styles.background}
+      >
         {/* Overlay */}
         <View style={styles.overlay}>
           <View style={styles.textContainer}>
+
             <Text style={styles.subText}>
               Choose an option to get started.
               {"\n"}
@@ -79,6 +55,7 @@ const SelectID = ({ navigation }) => {
 
             {/* Buttons */}
             <View style={styles.buttonContainer}>
+
               {/* Client Button */}
               <TouchableOpacity
                 style={[
@@ -100,51 +77,43 @@ const SelectID = ({ navigation }) => {
                 </Text>
               </TouchableOpacity>
 
-              {/* Freelancer Button */}
+              {/* Architect Button */}
               <TouchableOpacity
                 style={[
                   styles.button,
-                  selectedRole ===
-                    "freelancer" &&
+                  selectedRole === "architect" &&
                     styles.activeButton,
                 ]}
-                onPress={
-                  handleFreelancerPress
-                }
+                onPress={handleArchitectPress}
               >
                 <Text
                   style={[
                     styles.buttonText,
-                    selectedRole ===
-                      "freelancer" &&
+                    selectedRole === "architect" &&
                       styles.activeText,
                   ]}
                 >
-                  I’m a Architect
+                  I’m an Architect
                 </Text>
               </TouchableOpacity>
+
             </View>
 
             {/* Login */}
-            <View
-              style={styles.loginContainer}
-            >
+            <View style={styles.loginContainer}>
               <Text style={styles.loginText}>
                 Already have an account?{" "}
               </Text>
 
               <TouchableOpacity
-                onPress={() =>
-                  navigation.navigate(
-                    "Login"
-                  )
-                }
+                onPress={() => navigation.navigate("Login")}
               >
                 <Text style={styles.loginBtn}>
                   Log in
                 </Text>
               </TouchableOpacity>
             </View>
+
           </View>
         </View>
       </ImageBackground>
@@ -168,8 +137,7 @@ const styles = StyleSheet.create({
 
   overlay: {
     flex: 1,
-    backgroundColor:
-      "rgba(0,0,0,0.45)",
+    backgroundColor: "rgba(0,0,0,0.45)",
     justifyContent: "flex-end",
     paddingBottom: 70,
   },
@@ -238,7 +206,6 @@ const styles = StyleSheet.create({
     color: "#fff",
     fontSize: 18,
     fontWeight: "bold",
-    textDecorationLine:
-      "underline",
+    textDecorationLine: "underline",
   },
 });

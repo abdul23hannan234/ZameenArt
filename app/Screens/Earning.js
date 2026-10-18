@@ -1,15 +1,11 @@
 import React from "react";
-import {
-  SafeAreaView,
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-} from "react-native";
+import { SafeAreaView, View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import Text from './ThemedText';
 import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../Theme/ThemeProvider";
 
 const Earning = ({ navigation }) => {
+  const { theme, darkMode } = useTheme();
   // Dummy earnings data
   const earningsData = [
     {
@@ -71,13 +67,13 @@ const Earning = ({ navigation }) => {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
       {/* Header */}
-      <View style={styles.header}>
+        <View style={[styles.header, darkMode && { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
         <TouchableOpacity
-          style={styles.backButton}
+          style={[styles.backButton, darkMode && { backgroundColor: theme.card }]}
           onPress={() => navigation?.goBack()}>
-          <Ionicons name="arrow-back" size={24} color="#A26E4F" />
+          <Ionicons name="arrow-back" size={24} color={darkMode ? theme.text : "#A26E4F"} />
         </TouchableOpacity>
 
         <Text style={styles.headerTitle}>My Earnings</Text>
@@ -91,8 +87,8 @@ const Earning = ({ navigation }) => {
         {/* Earnings Summary */}
         <Text style={styles.sectionTitle}>Earnings Summary</Text>
 
-        <View style={styles.mainCard}>
-          <View style={styles.mainIcon}>
+        <View style={[styles.mainCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={[styles.mainIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons name="wallet-outline" size={30} color="#A26E4F" />
           </View>
 
@@ -109,8 +105,8 @@ const Earning = ({ navigation }) => {
 
         {/* Small Cards */}
         <View style={styles.row}>
-          <View style={styles.smallCard}>
-            <View style={styles.iconCircle}>
+          <View style={[styles.smallCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={[styles.iconCircle, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Ionicons name="checkmark-circle-outline" size={24} color="#A26E4F" />
             </View>
 
@@ -121,8 +117,8 @@ const Earning = ({ navigation }) => {
             </Text>
           </View>
 
-          <View style={styles.smallCard}>
-            <View style={styles.iconCircle}>
+          <View style={[styles.smallCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <View style={[styles.iconCircle, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Ionicons name="time-outline" size={24} color="#A26E4F" />
             </View>
 
@@ -135,8 +131,8 @@ const Earning = ({ navigation }) => {
         </View>
 
         {/* Projects Count */}
-        <View style={styles.projectSummary}>
-          <View style={styles.projectIcon}>
+        <View style={[styles.projectSummary, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={[styles.projectIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons name="briefcase-outline" size={25} color="#A26E4F" />
           </View>
 
@@ -158,11 +154,11 @@ const Earning = ({ navigation }) => {
         </View>
 
         {earningsData.map((item) => (
-          <View key={item.id} style={styles.earningCard}>
+          <View key={item.id} style={[styles.earningCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             {/* Top Row */}
             <View style={styles.cardTopRow}>
               <View style={styles.projectNameContainer}>
-                <View style={styles.projectSmallIcon}>
+                <View style={[styles.projectSmallIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
                   <Ionicons
                     name="document-text-outline"
                     size={22}
@@ -189,6 +185,7 @@ const Earning = ({ navigation }) => {
                     : item.status === "Partial"
                     ? styles.partialBadge
                     : styles.pendingBadge,
+                  darkMode && { backgroundColor: theme.cardMuted },
                 ]} >
                 <Text
                   style={[
@@ -214,7 +211,7 @@ const Earning = ({ navigation }) => {
             </View>
 
             {/* Amount Details */}
-            <View style={styles.amountBox}>
+            <View style={[styles.amountBox, darkMode && { backgroundColor: theme.cardMuted }]}>
               <View style={styles.amountItem}>
                 <Text style={styles.amountLabel}>Total Fee</Text>
                 <Text style={styles.totalFee}>
@@ -244,7 +241,7 @@ const Earning = ({ navigation }) => {
         ))}
 
         {/* Bottom Note */}
-        <View style={styles.noteBox}>
+        <View style={[styles.noteBox, darkMode && { backgroundColor: theme.card }]}>
           <Ionicons
             name="information-circle-outline"
             size={21}

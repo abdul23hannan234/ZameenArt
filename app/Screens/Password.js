@@ -1,14 +1,5 @@
-import {
-  View,
-  Text,
-  TextInput,
-  ImageBackground,
-  Dimensions,
-  TouchableOpacity,
-  StyleSheet,
-  Alert,
-  ActivityIndicator,
-} from 'react-native';
+import { View, TextInput, ImageBackground, Dimensions, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import Text from './ThemedText';
 import React, { useState } from 'react';
 import { supabase } from '../../Supabase'
 

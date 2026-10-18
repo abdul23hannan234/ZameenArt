@@ -1,14 +1,6 @@
 import React, { useEffect } from 'react';
-import {
-  View,
-  Text,
-  ImageBackground,
-  Dimensions,
-  Image,
-  StyleSheet,
-} from 'react-native';
-
-const { width, height } = Dimensions.get('window');
+import { View, ImageBackground, Image, StyleSheet } from 'react-native';
+import Text from './ThemedText';
 
 const SplashScreen = ({ navigation }) => {
 
@@ -34,7 +26,7 @@ const SplashScreen = ({ navigation }) => {
         />
 
         <Text style={styles.title}>
-          ZameenArt
+          ameenArt
         </Text>
 
       </View>
@@ -46,10 +38,8 @@ export default SplashScreen;
 
 const styles = StyleSheet.create({
   background: {
-    width,
-    height,
     flex: 1,
-    
+    width: '100%',
   },
 
   container: {
@@ -61,18 +51,19 @@ const styles = StyleSheet.create({
   },
 
   logo: {
-    margintop:120,
-    marginLeft:10,
-    width: 100,
+
+    marginTop: 0,
+    marginLeft: 30,
+    width: 70,
     height: 90,
     resizeMode: 'contain',
   },
 
   title: {
-    
+    marginRight: 0,
     fontSize: 32,
     fontWeight: 'bold',
     color: '#6D4D35',
-    marginLeft: 2,
+    marginLeft: -8,
   },
 });

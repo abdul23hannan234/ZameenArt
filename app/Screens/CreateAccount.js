@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import {View,Text,TextInput,ImageBackground,Dimensions,TouchableOpacity,StyleSheet,
-  Alert,} from 'react-native';
+import { View, TextInput, ImageBackground, Dimensions, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import Text from './ThemedText';
   import { supabase } from '../../Supabase';
 
 const { width, height } = Dimensions.get('window');

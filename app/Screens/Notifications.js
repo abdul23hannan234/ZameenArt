@@ -1,203 +1,383 @@
-import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TouchableOpacity,
-  Modal,
-  Alert,
-  SafeAreaView,
-} from "react-native";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { View, StyleSheet, FlatList, TouchableOpacity, Modal, Alert, SafeAreaView, ActivityIndicator, ScrollView } from 'react-native';
+import Text from './ThemedText';
+import { useTheme } from "../Theme/ThemeProvider";
 import { Ionicons } from "@expo/vector-icons";
+import { supabase } from '@/Supabase';
+//import { Audio } from 'expo-av'; // NEW: sound
+
+// =========================================================
+// HELPERS: map a row of public.notifications to what the UI shows
+//   notifications: id, user_id, type, title, body, data(jsonb),
+//                  is_read, created_at
+// For type = 'project_request', `data` holds a snapshot of the request:
+//   { request_id, from, location, project_type, plot_area, floors,
+//     bedrooms, bathrooms, deadline, budget, description, requirements }
+// =========================================================
+
+const TYPE_ICONS = {
+  project_request: "document-text-outline",
+  payment: "wallet-outline",
+  message: "chatbubble-ellipses-outline",
+  design: "color-palette-outline",
+  approval: "checkmark-circle-outline",
+  contractor: "construct-outline",
+  project: "time-outline",
+  account: "person-circle-outline",
+  security: "lock-closed-outline",
+  system: "notifications-outline",
+  general: "notifications-outline",
+};
+
+const formatType = (type = "general") =>
+  String(type)
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+
+// 250000 -> "PKR 2.5 Lakh", 90000 -> "PKR 90,000"
+const formatBudgetPKR = (value) => {
+  const n = Number(value);
+
+  if (value === null || value === undefined || value === "" || Number.isNaN(n)) {
+    return value ? String(value) : "-";
+  }
+
+  if (n >= 10000000) {
+    return `PKR ${Number((n / 10000000).toFixed(2))} Crore`;
+  }
+
+  if (n >= 100000) {
+    return `PKR ${Number((n / 100000).toFixed(2))} Lakh`;
+  }
+
+  return `PKR ${n.toLocaleString("en-US")}`;
+};
+
+// "2" -> "2 Floors", "" -> "N/A", "Multiple" -> "Multiple"
+const withUnit = (value, singular, plural) => {
+  const v = String(value ?? "").trim();
+
+  if (!v) {
+    return "N/A";
+  }
+
+  if (/^\d+$/.test(v)) {
+    return `${v} ${v === "1" ? singular : plural}`;
+  }
+
+  return v;
+};
+
+const mapRow = (row) => {
+  const created = row.created_at ? new Date(row.created_at) : null;
+  const data = row.data || {};
+
+  return {
+    id: row.id,
+    type: formatType(row.type),
+    isRequest:
+      ["project_request", "new_request", "request"].includes(
+        String(row.type || "").toLowerCase().replace(/\s+/g, "_")
+      ) ||
+      !!(data.request_id || data.project_request_id),
+    data,
+    title: row.title,
+    message: row.body || "",
+    detail: data.detail || row.body || "",
+    from: data.from || "ZameenArt",
+    project: data.project || data.project_type || "-",
+    budget:
+      typeof data.budget === "number"
+        ? formatBudgetPKR(data.budget)
+        : data.budget || "-",
+    date: created
+      ? created.toLocaleDateString("en-US", {
+          month: "long",
+          day: "numeric",
+          year: "numeric",
+        })
+      : "",
+    time: created
+      ? created.toLocaleTimeString("en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "",
+    icon: TYPE_ICONS[String(row.type || "general").toLowerCase()] || "notifications-outline",
+    unread: !row.is_read,
+  };
+};
+
+// =========================================================
+// DETAIL BOX (used in the project-request detail screen)
+// =========================================================
+
+const DetailBox = ({ icon, title, value }) => {
+  return (
+    <View style={styles.reqDetailBox}>
+      <View style={styles.reqDetailIcon}>
+        <Ionicons name={icon} size={17} color="#6D4D35" />
+      </View>
+      <Text style={styles.reqDetailLabel}>{title}</Text>
+      <Text style={styles.reqDetailValue}>{value}</Text>
+    </View>
+  );
+};
+
+const STATUS_TEXT = {
+  accepted: "You accepted this request.",
+  declined: "You declined this request.",
+  cancelled: "The client cancelled this request.",
+};
 
 const Notifications = ({ navigation }) => {
-  const [notifications, setNotifications] = useState([
-    {
-      id: "1",
-      type: "Project Request",
-      title: "New Project Request",
-      message: "Ahmed Khan has sent you a new residential project request.",
-      detail:
-        "The client is looking for a modern house design for a 10 Marla residential plot. The client has shared project requirements, preferred design style and estimated budget.",
-      from: "Ahmed Khan",
-      project: "Modern House Design",
-      budget: "Rs. 250,000",
-      date: "September 1, 2026",
-      time: "09:30 AM",
-      icon: "document-text-outline",
-      unread: true,
-    },
-    {
-      id: "2",
-      type: "Payment",
-      title: "Payment Received",
-      message: "You received Rs. 15,000 from Sara Ali.",
-      detail:
-        "The consultation payment has been successfully received. The amount has been added to your earnings.",
-      from: "Sara Ali",
-      project: "Living Room Consultation",
-      budget: "Rs. 15,000",
-      date: "September 1, 2026",
-      time: "08:45 AM",
-      icon: "wallet-outline",
-      unread: true,
-    },
-    {
-      id: "3",
-      type: "Message",
-      title: "New Message",
-      message: "Sara Ali sent you a new message.",
-      detail:
-        "The client has sent you a new message regarding the changes required in the living room design.",
-      from: "Sara Ali",
-      project: "Modern Interior Design",
-      budget: "Rs. 80,000",
-      date: "August 31, 2026",
-      time: "07:20 PM",
-      icon: "chatbubble-ellipses-outline",
-      unread: true,
-    },
-    {
-      id: "4",
-      type: "Design",
-      title: "Revision Requested",
-      message: "Client requested changes to the kitchen design.",
-      detail:
-        "The client has requested changes in the kitchen layout, cabinet color and lighting arrangement.",
-      from: "Usman Raza",
-      project: "Modern Kitchen Design",
-      budget: "Rs. 95,000",
-      date: "August 31, 2026",
-      time: "04:10 PM",
-      icon: "color-palette-outline",
-      unread: false,
-    },
-    {
-      id: "5",
-      type: "Approval",
-      title: "Design Approved",
-      message: "Your 3D exterior design has been approved.",
-      detail:
-        "The client has reviewed the submitted 3D exterior design and approved it successfully.",
-      from: "Hassan Ahmed",
-      project: "Luxury House Exterior",
-      budget: "Rs. 180,000",
-      date: "August 30, 2026",
-      time: "02:35 PM",
-      icon: "checkmark-circle-outline",
-      unread: false,
-    },
-    {
-      id: "6",
-      type: "Contractor",
-      title: "Contractor Assigned",
-      message: "A contractor has been assigned to your project.",
-      detail:
-        "The project contractor has been assigned successfully. You can now coordinate project progress and timeline with the contractor.",
-      from: "ZameenArt",
-      project: "10 Marla House Construction",
-      budget: "Rs. 1,500,000",
-      date: "August 29, 2026",
-      time: "11:00 AM",
-      icon: "construct-outline",
-      unread: false,
-    },
-    {
-      id: "7",
-      type: "Project",
-      title: "Project Deadline Approaching",
-      message: "Your project deadline is approaching.",
-      detail:
-        "The deadline for completing the project is approaching. Please review the remaining tasks and submit the final design before the deadline.",
-      from: "ZameenArt",
-      project: "Contemporary House Design",
-      budget: "Rs. 220,000",
-      date: "August 28, 2026",
-      time: "10:15 AM",
-      icon: "time-outline",
-      unread: false,
-    },
-    {
-      id: "8",
-      type: "Account",
-      title: "Profile Updated",
-      message: "Your architect profile was updated successfully.",
-      detail:
-        "Your profile information has been updated successfully. Your latest profile details are now available to clients.",
-      from: "ZameenArt",
-      project: "Architect Account",
-      budget: "-",
-      date: "August 27, 2026",
-      time: "05:30 PM",
-      icon: "person-circle-outline",
-      unread: false,
-    },
-    {
-      id: "9",
-      type: "Security",
-      title: "Password Changed",
-      message: "Your account password was changed successfully.",
-      detail:
-        "Your ZameenArt account password was changed successfully. If you did not make this change, please secure your account immediately.",
-      from: "ZameenArt Security",
-      project: "Account Security",
-      budget: "-",
-      date: "August 26, 2026",
-      time: "03:20 PM",
-      icon: "lock-closed-outline",
-      unread: false,
-    },
-    {
-      id: "10",
-      type: "System",
-      title: "New Feature Available",
-      message: "ZameenArt has introduced a new feature.",
-      detail:
-        "A new project management feature is now available for architects. You can use it to manage your projects more easily.",
-      from: "ZameenArt",
-      project: "System Update",
-      budget: "-",
-      date: "August 25, 2026",
-      time: "12:00 PM",
-      icon: "notifications-outline",
-      unread: false,
-    },
-  ]);
+  const { theme, darkMode } = useTheme();
 
+  const [notifications, setNotifications] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState(null);
 
-  // Open notification detail
-  const openNotification = (item) => {
-    setSelectedNotification(item);
+  // status of the project_requests row behind an opened request notification
+  const [requestStatus, setRequestStatus] = useState(null);
+  const [requestRow, setRequestRow] = useState(null); // full project_requests row
+  const [responding, setResponding] = useState(false);
 
-    // Mark selected notification as read
-    setNotifications((prev) =>
-      prev.map((notification) =>
-        notification.id === item.id
-          ? { ...notification, unread: false }
-          : notification
-      )
-    );
+  const userIdRef = useRef(null);
+
+  // NEW: play a sound when a new notification arrives
+  const playNotificationSound = async () => {
+    try {
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
+
+      const { sound } = await Audio.Sound.createAsync(
+        require('../assets/sounds/notification.mp3') // apne path ke hisaab se change karo
+      );
+
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.didJustFinish) {
+          sound.unloadAsync();
+        }
+      });
+
+      await sound.playAsync();
+    } catch (err) {
+      console.log('Sound error:', err);
+    }
+  };
+
+  // Load this user's notifications from Supabase
+  const fetchNotifications = useCallback(async (isRefresh = false) => {
+    try {
+      if (isRefresh) {
+        setRefreshing(true);
+      }
+
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        setNotifications([]);
+        return;
+      }
+
+      userIdRef.current = user.id;
+
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.log('Notifications load error:', error.message);
+        Alert.alert('Unable to load notifications', error.message);
+        return;
+      }
+
+      setNotifications((data || []).map(mapRow));
+    } catch (err) {
+      console.log('Notifications load error:', err);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
+
+  // NEW: Realtime - naya notification aaye to list me add + sound
+  useEffect(() => {
+    let channel;
+    let cancelled = false;
+
+    const setupRealtime = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user || cancelled) {
+        return;
+      }
+
+      channel = supabase
+        .channel(`notifications-${user.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'notifications',
+            filter: `user_id=eq.${user.id}`,
+          },
+          (payload) => {
+            const newItem = mapRow(payload.new);
+
+            setNotifications((prev) =>
+              prev.some((n) => n.id === newItem.id) ? prev : [newItem, ...prev]
+            );
+
+            playNotificationSound();
+          }
+        )
+        .subscribe();
+    };
+
+    setupRealtime();
+
+    return () => {
+      cancelled = true;
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, []);
+
+  const closeNotification = () => {
+    setSelectedNotification(null);
+    setRequestStatus(null);
+    setRequestRow(null);
+  };
+
+  // Open notification detail
+  const openNotification = async (item) => {
+    setSelectedNotification(item);
+    setRequestStatus(null);
+    setRequestRow(null);
+
+    if (item.unread) {
+      // Mark selected notification as read (screen first, then database)
+      setNotifications((prev) =>
+        prev.map((notification) =>
+          notification.id === item.id
+            ? { ...notification, unread: false }
+            : notification
+        )
+      );
+
+      const { error } = await supabase
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('id', item.id);
+
+      if (error) {
+        console.log('Mark read error:', error.message);
+      }
+    }
+
+    // For a project request, check if it was already accepted/declined
+    const reqId = item.data?.request_id || item.data?.project_request_id;
+
+    if (item.isRequest && reqId) {
+      const { data, error } = await supabase
+        .from('project_requests')
+        .select('*')
+        .eq('id', reqId)
+        .maybeSingle();
+
+      if (error) {
+        console.log('Request load error:', error.message);
+      } else if (data) {
+        setRequestRow(data);
+        setRequestStatus(data.status);
+      }
+    }
+  };
+
+  // Accept / Reject a project request
+  const respondToRequest = async (newStatus) => {
+    const requestId =
+      selectedNotification?.data?.request_id ||
+      selectedNotification?.data?.project_request_id;
+
+    if (!requestId) {
+      return;
+    }
+
+    try {
+      setResponding(true);
+
+      const { error } = await supabase
+        .from('project_requests')
+        .update({ status: newStatus })
+        .eq('id', requestId);
+
+      if (error) {
+        console.log('Respond to request error:', error.message);
+        Alert.alert('Unable to update request', error.message);
+        return;
+      }
+
+      setRequestStatus(newStatus);
+    } finally {
+      setResponding(false);
+    }
   };
 
   // Delete notification
-  const deleteNotification = (id) => {
+  const deleteNotification = async (id) => {
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.log('Delete notification error:', error.message);
+      Alert.alert('Unable to delete notification', error.message);
+      return;
+    }
+
     setNotifications((prev) =>
       prev.filter((notification) => notification.id !== id)
     );
 
-    setSelectedNotification(null);
+    closeNotification();
   };
 
   // Mark all as read
-  const markAllAsRead = () => {
+  const markAllAsRead = async () => {
+    const userId = userIdRef.current;
+
     setNotifications((prev) =>
       prev.map((notification) => ({
         ...notification,
         unread: false,
       }))
     );
+
+    if (!userId) {
+      return;
+    }
+
+    const { error } = await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', userId)
+      .eq('is_read', false);
+
+    if (error) {
+      console.log('Mark all read error:', error.message);
+      fetchNotifications();
+    }
   };
 
   // Clear all notifications
@@ -213,7 +393,26 @@ const Notifications = ({ navigation }) => {
         {
           text: "Clear All",
           style: "destructive",
-          onPress: () => setNotifications([]),
+          onPress: async () => {
+            const userId = userIdRef.current;
+
+            if (!userId) {
+              return;
+            }
+
+            const { error } = await supabase
+              .from('notifications')
+              .delete()
+              .eq('user_id', userId);
+
+            if (error) {
+              console.log('Clear all error:', error.message);
+              Alert.alert('Unable to clear notifications', error.message);
+              return;
+            }
+
+            setNotifications([]);
+          },
         },
       ]
     );
@@ -223,18 +422,47 @@ const Notifications = ({ navigation }) => {
     (item) => item.unread
   ).length;
 
+  // data for the project-request detail screen (null for other types)
+  // notification.data + project_requests row ko merge karta hai
+  const pick = (...vals) =>
+    vals.find((v) => v !== undefined && v !== null && v !== "");
+
+  const req = (() => {
+    if (!selectedNotification?.isRequest) return null;
+
+    const d = selectedNotification.data || {};
+    const r = requestRow || {};
+
+    return {
+      ...d,
+      from: pick(d.from, r.client_name, r.from, r.client),
+      location: pick(d.location, r.location, r.city),
+      project_type: pick(d.project_type, r.project_type, r.type, r.service),
+      plot_area: pick(d.plot_area, r.plot_area, r.plot_size),
+      floors: pick(d.floors, r.floors, r.floor),
+      bedrooms: pick(d.bedrooms, r.bedrooms, r.rooms),
+      bathrooms: pick(d.bathrooms, r.bathrooms),
+      deadline: pick(d.deadline, r.deadline, r.deadline_days),
+      budget: pick(d.budget, r.budget),
+      description: pick(d.description, r.description),
+      requirements: pick(d.requirements, r.requirements, d.detail),
+    };
+  })();
+
+  const requestTitle = req
+    ? [req.plot_area, req.project_type].filter(Boolean).join(" ") ||
+      "Project Request"
+    : "";
+
   const renderNotification = ({ item }) => {
     return (
       <TouchableOpacity
-        style={[
-          styles.notificationCard,
-          item.unread && styles.unreadCard,
-        ]}
+        style={[styles.notificationCard, darkMode && { backgroundColor: item.unread ? theme.cardMuted : theme.card, borderColor: theme.border }]}
         activeOpacity={0.75}
         onPress={() => openNotification(item)}
       >
         {/* Icon */}
-        <View style={styles.iconContainer}>
+        <View style={[styles.iconContainer, darkMode && { backgroundColor: theme.cardMuted }]}>
           <Ionicons
             name={item.icon}
             size={24}
@@ -280,11 +508,11 @@ const Notifications = ({ navigation }) => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, darkMode && { backgroundColor: theme.background }]}>
         <TouchableOpacity
-          style={styles.backButton}
+          style={[styles.backButton, darkMode && { backgroundColor: theme.card }]}
           onPress={() => navigation?.goBack()}
         >
           <Ionicons
@@ -324,7 +552,7 @@ const Notifications = ({ navigation }) => {
       </View>
 
       {/* Action Row */}
-      {notifications.length > 0 && (
+      {!loading && notifications.length > 0 && (
         <View style={styles.actionRow}>
           <Text style={styles.notificationCount}>
             {notifications.length} Notifications
@@ -337,13 +565,19 @@ const Notifications = ({ navigation }) => {
       )}
 
       {/* Notification List */}
-      {notifications.length > 0 ? (
+      {loading ? (
+        <View style={styles.emptyContainer}>
+          <ActivityIndicator size="large" color="#6D4D35" />
+        </View>
+      ) : notifications.length > 0 ? (
         <FlatList
           data={notifications}
           keyExtractor={(item) => item.id}
           renderItem={renderNotification}
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
+          refreshing={refreshing}
+          onRefresh={() => fetchNotifications(true)}
         />
       ) : (
         <View style={styles.emptyContainer}>
@@ -365,20 +599,170 @@ const Notifications = ({ navigation }) => {
         </View>
       )}
 
-      {/* Notification Detail Modal */}
+      {/* =====================================================
+          PROJECT REQUEST DETAIL (same design as the Freelancer
+          screen's request modal)
+      ===================================================== */}
       <Modal
-        visible={selectedNotification !== null}
+        visible={!!req}
         transparent
         animationType="fade"
-        onRequestClose={() => setSelectedNotification(null)}
+        onRequestClose={closeNotification}
+      >
+        <View style={styles.reqOverlay}>
+          <View style={styles.reqContainer}>
+            {req && (
+              <>
+                <View style={styles.reqHeader}>
+                  <View style={styles.reqHeaderText}>
+                    <Text style={styles.reqSmallTitle}>PROJECT REQUEST</Text>
+                    <Text style={styles.reqTitle}>{requestTitle}</Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.reqCloseButton}
+                    activeOpacity={0.7}
+                    onPress={closeNotification}
+                  >
+                    <Ionicons name="close" size={21} color="#6D4D35" />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  <View style={styles.reqClientBox}>
+                    <View style={styles.reqClientAvatar}>
+                      <Ionicons name="person-outline" size={22} color="#FFFFFF" />
+                    </View>
+
+                    <View>
+                      <Text style={styles.reqClientName}>
+                        {req.from || "Client"}
+                      </Text>
+                      <Text style={styles.reqLocation}>
+                        {req.location || "-"}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.reqInfoGrid}>
+                    <DetailBox
+                      icon="business-outline"
+                      title="Project Type"
+                      value={req.project_type || "N/A"}
+                    />
+                    <DetailBox
+                      icon="resize-outline"
+                      title="Plot Size"
+                      value={req.plot_area || "N/A"}
+                    />
+                    <DetailBox
+                      icon="layers-outline"
+                      title="Floors"
+                      value={withUnit(req.floors, "Floor", "Floors")}
+                    />
+                    <DetailBox
+                      icon="bed-outline"
+                      title="Bedrooms"
+                      value={withUnit(req.bedrooms, "Bedroom", "Bedrooms")}
+                    />
+                    <DetailBox
+                      icon="water-outline"
+                      title="Bathrooms"
+                      value={withUnit(req.bathrooms, "Bathroom", "Bathrooms")}
+                    />
+                    <DetailBox
+                      icon="calendar-outline"
+                      title="Deadline"
+                      value={withUnit(req.deadline, "Day", "Days")}
+                    />
+                  </View>
+
+                  <View style={styles.reqBudgetBox}>
+                    <View>
+                      <Text style={styles.reqBudgetLabel}>Client Budget</Text>
+                      <Text style={styles.reqBudget}>
+                        {formatBudgetPKR(req.budget)}
+                      </Text>
+                    </View>
+
+                    <View style={styles.reqWalletCircle}>
+                      <Ionicons name="wallet-outline" size={22} color="#6D4D35" />
+                    </View>
+                  </View>
+
+                  <Text style={styles.reqDetailHeading}>Project Description</Text>
+                  <View style={styles.reqDescriptionBox}>
+                    <Text style={styles.reqDescriptionText}>
+                      {req.description || "Not provided."}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.reqDetailHeading}>Client Requirements</Text>
+                  <View style={styles.reqDescriptionBox}>
+                    <Text style={styles.reqDescriptionText}>
+                      {req.requirements || req.detail || "Not provided."}
+                    </Text>
+                  </View>
+
+                  {requestStatus === "pending" && (
+                    <View style={styles.reqModalButtons}>
+                      <TouchableOpacity
+                        style={styles.reqRejectButton}
+                        activeOpacity={0.7}
+                        disabled={responding}
+                        onPress={() => respondToRequest("declined")}
+                      >
+                        <Text style={styles.reqRejectText}>Reject</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.reqAcceptButton}
+                        activeOpacity={0.7}
+                        disabled={responding}
+                        onPress={() => respondToRequest("accepted")}
+                      >
+                        {responding ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <>
+                            <Ionicons name="checkmark" size={17} color="#FFFFFF" />
+                            <Text style={styles.reqAcceptText}>Accept Request</Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {requestStatus && requestStatus !== "pending" && (
+                    <View style={styles.reqStatusBox}>
+                      <Text style={styles.reqStatusText}>
+                        {STATUS_TEXT[requestStatus] || requestStatus}
+                      </Text>
+                    </View>
+                  )}
+                </ScrollView>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
+      {/* =====================================================
+          GENERIC NOTIFICATION DETAIL (all other types)
+      ===================================================== */}
+      <Modal
+        visible={!!selectedNotification && !selectedNotification.isRequest}
+        transparent
+        animationType="fade"
+        onRequestClose={closeNotification}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            {selectedNotification && (
+          <View style={[styles.modalContainer, darkMode && { backgroundColor: theme.card }]}>
+            {selectedNotification && !selectedNotification.isRequest && (
               <>
                 {/* Modal Header */}
                 <View style={styles.modalHeader}>
-                  <View style={styles.modalIcon}>
+                  <View style={[styles.modalIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
                     <Ionicons
                       name={selectedNotification.icon}
                       size={27}
@@ -387,10 +771,8 @@ const Notifications = ({ navigation }) => {
                   </View>
 
                   <TouchableOpacity
-                    style={styles.closeButton}
-                    onPress={() =>
-                      setSelectedNotification(null)
-                    }
+                    style={[styles.closeButton, darkMode && { backgroundColor: theme.cardMuted }]}
+                    onPress={closeNotification}
                   >
                     <Ionicons
                       name="close"
@@ -410,7 +792,7 @@ const Notifications = ({ navigation }) => {
                 </Text>
 
                 {/* Message */}
-                <View style={styles.detailBox}>
+                <View style={[styles.detailBox, darkMode && { backgroundColor: theme.cardMuted }]}>
                   <Text style={styles.detailHeading}>
                     Notification Details
                   </Text>
@@ -421,7 +803,7 @@ const Notifications = ({ navigation }) => {
                 </View>
 
                 {/* Information */}
-                <View style={styles.infoContainer}>
+                <View style={[styles.infoContainer, darkMode && { backgroundColor: theme.cardMuted }]}>
                   <View style={styles.infoRow}>
                     <Ionicons
                       name="person-outline"
@@ -719,6 +1101,10 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
+  // ======================================================
+  // GENERIC NOTIFICATION MODAL
+  // ======================================================
+
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.45)",
@@ -834,5 +1220,204 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     fontSize: 14,
     marginLeft: 7,
+  },
+
+  // ======================================================
+  // PROJECT REQUEST DETAIL MODAL (same look as Freelancer screen)
+  // ======================================================
+
+  reqOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(30,20,17,0.60)",
+    justifyContent: "center",
+    paddingHorizontal: 18,
+  },
+  reqContainer: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 24,
+    padding: 20,
+    maxHeight: "88%",
+  },
+  reqHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 18,
+  },
+  reqHeaderText: {
+    flex: 1,
+    paddingRight: 10,
+  },
+  reqSmallTitle: {
+    color: "#A3948E",
+    fontSize: 8,
+    fontWeight: "700",
+    letterSpacing: 1.2,
+  },
+  reqTitle: {
+    color: "#3E2723",
+    fontSize: 20,
+    fontWeight: "800",
+    marginTop: 3,
+  },
+  reqCloseButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#F3EAE6",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  reqClientBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F8F4F2",
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 16,
+  },
+  reqClientAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#6D4D35",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 11,
+  },
+  reqClientName: {
+    color: "#3E2723",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  reqLocation: {
+    color: "#948680",
+    fontSize: 9,
+    marginTop: 3,
+  },
+  reqInfoGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+  },
+  reqDetailBox: {
+    width: "48%",
+    backgroundColor: "#FAF7F5",
+    borderRadius: 13,
+    padding: 11,
+    marginBottom: 9,
+  },
+  reqDetailIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#EFE4DF",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 7,
+  },
+  reqDetailLabel: {
+    color: "#9B8D87",
+    fontSize: 8,
+  },
+  reqDetailValue: {
+    color: "#3E2723",
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 3,
+  },
+  reqBudgetBox: {
+    backgroundColor: "#6D4D35",
+    borderRadius: 15,
+    padding: 15,
+    marginTop: 5,
+    marginBottom: 18,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  reqBudgetLabel: {
+    color: "#DDCFCA",
+    fontSize: 9,
+  },
+  reqBudget: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    fontWeight: "800",
+    marginTop: 3,
+  },
+  reqWalletCircle: {
+    width: 43,
+    height: 43,
+    borderRadius: 22,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  reqDetailHeading: {
+    color: "#3E2723",
+    fontSize: 12,
+    fontWeight: "800",
+    marginBottom: 7,
+  },
+  reqDescriptionBox: {
+    backgroundColor: "#F9F6F4",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    borderLeftWidth: 3,
+    borderLeftColor: "#6D4D35",
+  },
+  reqDescriptionText: {
+    color: "#71645F",
+    fontSize: 9,
+    lineHeight: 16,
+  },
+  reqModalButtons: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 3,
+    marginBottom: 5,
+  },
+  reqRejectButton: {
+    flex: 1,
+    height: 45,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#6D4D35",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  reqRejectText: {
+    color: "#6D4D35",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  reqAcceptButton: {
+    flex: 1.6,
+    height: 45,
+    borderRadius: 12,
+    backgroundColor: "#6D4D35",
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 5,
+  },
+  reqAcceptText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  reqStatusBox: {
+    backgroundColor: "#F3EAE6",
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: "center",
+    marginBottom: 5,
+  },
+  reqStatusText: {
+    color: "#6D4D35",
+    fontSize: 11,
+    fontWeight: "800",
   },
 });

@@ -1,274 +1,557 @@
-import React from "react";
-import {View,Text,StyleSheet,SafeAreaView,TextInput,ScrollView,ImageBackground,
-  Image,TouchableOpacity,} from "react-native";
+import React, { useState } from "react";
+import { View, StyleSheet, SafeAreaView, TextInput, ScrollView, ImageBackground, Image, TouchableOpacity, Dimensions } from 'react-native';
+import Text from './ThemedText';
 
-export default function Home({
-  navigation,
-}) {
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../Theme/ThemeProvider";
+
+const { width } = Dimensions.get("window");
+
+const DESIGN_ITEMS = [
+  {
+    type: "2D",
+    category: "Architecture",
+    keywords: "floor plan house drawing layout",
+    image: require("../../assets/images/Archi.jpg"),
+  },
+  {
+    type: "3D",
+    category: "Interior",
+    keywords: "room living bedroom decor",
+    image: require("../../assets/images/interior.png"),
+  },
+  {
+    type: "3D",
+    category: "Exterior",
+    keywords: "outside facade elevation building",
+    image: require("../../assets/images/exterior.jpg"),
+  },
+];
+
+const STYLE_ITEMS = [
+  { name: "Simple", icon: "home-outline", route: "Simple", keywords: "minimal basic" },
+  { name: "Modern", icon: "business-outline", route: "Modern", keywords: "contemporary" },
+  { name: "Luxury", icon: "diamond-outline", route: "Luxeruy", keywords: "premium elegant" },
+];
+
+export default function Home({ navigation }) {
+  const { theme, darkMode } = useTheme();
+  const [searchText, setSearchText] = useState("");
+  const searchQuery = searchText.trim().toLowerCase();
+  const matchesSearch = (...terms) =>
+    !searchQuery || terms.filter(Boolean).join(" ").toLowerCase().includes(searchQuery);
+  const visibleDesigns = DESIGN_ITEMS.filter((item) =>
+    matchesSearch(item.type, item.category, item.keywords)
+  );
+  const visibleStyles = STYLE_ITEMS.filter((item) =>
+    matchesSearch(item.name, item.keywords)
+  );
+  const showAiCard = matchesSearch("AI Generated", "AI design", "artificial intelligence");
+  const hasSearchResults = visibleDesigns.length > 0 || visibleStyles.length > 0 || showAiCard;
+
   return (
-    <SafeAreaView
-      style={styles.container}>
+    <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
+
       <ScrollView
-        showsVerticalScrollIndicator={
-          false} >
-        {/* Hero Section */}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+
+        {/* ================= HEADER ================= */}
+
+        <View style={styles.header}>
+
+          <View style={styles.brand}>
+            <Image
+              source={require("../../assets/images/logo.png")}
+              style={styles.brandLogo}
+              resizeMode="contain"
+            />
+
+            <View>
+              <Text style={styles.logoText}>
+                ameenArt
+              </Text>
+
+              <Text style={styles.logoSubtitle}>
+                PLAN  •  DESIGN  •  BUILD
+              </Text>
+            </View>
+          </View>
+
+          {/* NOTIFICATION BUTTON */}
+
+          <TouchableOpacity
+            style={styles.notificationButton}
+            onPress={() =>
+              navigation.navigate("NOtification")
+            }
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name="notifications-outline"
+              size={28}
+              color="#6B4A35"
+            />
+
+            <View style={styles.notificationDot} />
+          </TouchableOpacity>
+
+        </View>
+
+        {/* ================= HERO CARD ================= */}
+
         <ImageBackground
           source={require("../../assets/images/Construction.jpg")}
           resizeMode="cover"
           style={styles.heroSection}
-          imageStyle={
-            styles.heroImage} >
-          <View
-            style={styles.overlay}>
-            <Text
-              style={ styles.heroTitle } >
-             Build your dream
+          imageStyle={styles.heroImage}
+        >
+
+          <View style={styles.overlay}>
+
+            <Text style={styles.heroSmallText}>
+              YOUR DREAM SPACE
             </Text>
-            <Text  style={ styles.heroText} >
-              “Find creative designs,
-              plan your budget and grow
-                your property business 
-                easily.”
+
+            <Text style={styles.heroTitle}>
+              Design Your
             </Text>
+
+            <Text style={styles.heroTitleGold}>
+              Perfect Home
+            </Text>
+
+            <Text style={styles.heroText}>
+              Find creative designs, plan your budget
+              and grow your property business easily.
+            </Text>
+
           </View>
+
         </ImageBackground>
-        {/* Search Bar */}
-        <View
-          style={
-            styles.searchContainer}>
-          <TextInput
-            placeholder="Search..."
-            placeholderTextColor="#777"
-            style={
-              styles.searchInput}  />
-          <Text
-            style={styles.searchIcon}>
-            ⌕
+
+        {/* ================= SEARCH BAR ================= */}
+
+        <View style={[styles.searchContainer, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+
+            <Ionicons
+              name="search-outline"
+              size={25}
+              color="#6B4A35"
+            />
+
+            <TextInput
+              placeholder="Search designs, styles or keywords..."
+              placeholderTextColor={darkMode ? theme.subText : "#777"}
+              style={[styles.searchInput, darkMode && { color: theme.text }]}
+              value={searchText}
+              onChangeText={setSearchText}
+              returnKeyType="search"
+              autoCorrect={false}
+            />
+
+            {!!searchText && (
+              <TouchableOpacity onPress={() => setSearchText("")} accessibilityLabel="Clear search">
+                <Ionicons name="close-circle" size={22} color="#6B4A35" />
+              </TouchableOpacity>
+            )}
+
+        </View>
+
+        {/* ================= DESIGN CARDS ================= */}
+
+        {visibleDesigns.length > 0 && <View style={styles.section}>
+
+          <Text style={styles.sectionTitle}>
+            Explore Designs
           </Text>
-        </View>
-        {/* Why Choose Us */}
-        <View style={styles.section}>
-          <View
-            style={styles.cardsRow}>
-            {/* Card 1 */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={() =>
-                navigation.navigate(
-                  "Architecture")} >
-              <Image
-                source={require("../../assets/images/Archi.jpg")}
-                style={
-                  styles.cardImage}
-                resizeMode="cover"/>
-              <Text
-                style={
-                  styles.cardTitle} >
-                2D Architecture
-              </Text>
-            </TouchableOpacity>
-            {/* Card 2 */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={() =>
-                navigation.navigate(
-                  "Interior")} >
-              <Image
-                source={require("../../assets/images/exterior.jpg")}
-                style={
-                  styles.cardImage}
-                resizeMode="cover"/>
-              <Text
-                style={ styles.cardTitle} >
-                3D Interior
-              </Text>
-            </TouchableOpacity>
 
-            {/* Card 3 */}
-            <TouchableOpacity
-              style={styles.card}
-              onPress={() =>
-                navigation.navigate(
-                  "Exterior")} >
-              <Image
-                source={require("../../assets/images/interior.png")}
-                style={
-                  styles.cardImage}
-                resizeMode="cover"/>
+          {/* 2D - NON CLICKABLE */}
 
-              <Text
-                style={ styles.cardTitle} >
-                3D Exterior
-              </Text>
-            </TouchableOpacity>
+          <View style={styles.cardsRow}>
+            {visibleDesigns.map((item) => (
+              <View key={item.category} style={[styles.card, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <Image source={item.image} style={styles.cardImage} resizeMode="cover" />
+                <View style={styles.cardBottom}>
+                  <Text style={styles.cardTitle}>{item.type}</Text>
+                  <Text style={styles.cardSubTitle}>{item.category}</Text>
+                </View>
+              </View>
+            ))}
           </View>
-        </View>
 
-        {/* AI Card */}
-        <TouchableOpacity
+        </View>}
+
+        {/* ================= STYLE BUTTONS ================= */}
+
+        {visibleStyles.length > 0 && <View style={styles.section}>
+
+          <Text style={styles.sectionTitle}>
+            Choose Your Style
+          </Text>
+
+          <View style={styles.stylesRow}>
+            {visibleStyles.map((item) => (
+              <TouchableOpacity
+                key={item.name}
+                style={[styles.styleButton, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}
+                onPress={() => navigation.navigate(item.route)}
+                activeOpacity={0.7}
+              >
+                <Ionicons name={item.icon} size={23} color="#6B4A35" />
+                <Text style={styles.styleButtonText}>{item.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+        </View>}
+
+        {/* ================= AI GENERATED ================= */}
+
+        {showAiCard && <TouchableOpacity
           style={styles.aiCard}
           onPress={() =>
-            navigation.navigate(
-              "AISearch")} >
-          <Image
-            source={require("../../assets/images/AI logo.jpg")}
-            style={styles.aiIcon}
-            resizeMode="cover"/>
-          <View
-            style={{
-              marginLeft: 12,}}>
-            <Text
-              style={styles.aiTitle} >
-              Generate AI
-            </Text>
-            <Text
-              style={
-                styles.aiSubtitle}>
-              Create smart AI
-              designs instantly
-            </Text>
+            navigation.navigate("AISearch")
+          }
+          activeOpacity={0.8}
+        >
+
+          <View style={styles.aiLeft}>
+
+            <Image
+              source={require("../../assets/images/AI logo.jpg")}
+              style={styles.aiIcon}
+              resizeMode="cover"
+            />
+
+            <View style={styles.aiTextContainer}>
+
+              <Text style={styles.aiTitle}>
+                AI Generated
+              </Text>
+
+              <Text style={styles.aiSubtitle}>
+                Turn your ideas into stunning designs
+              </Text>
+
+              <Text style={styles.aiSubtitle}>
+                with the power of AI
+              </Text>
+
+            </View>
+
           </View>
-        </TouchableOpacity>
+
+          <View style={styles.aiArrow}>
+
+            <Ionicons
+              name="arrow-forward"
+              size={25}
+              color="#6B4A35"
+            />
+
+          </View>
+
+        </TouchableOpacity>}
+
+        {!!searchQuery && !hasSearchResults && (
+          <Text style={[styles.noResults, darkMode && { color: theme.subText }]}>
+            No designs or styles found for “{searchText.trim()}”.
+          </Text>
+        )}
+
+        <View style={{ height: 30 }} />
+
       </ScrollView>
+
     </SafeAreaView>
   );
 }
 
-const styles =
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor:
-        "#ffffff",
-    },
+const styles = StyleSheet.create({
 
-   searchContainer: {
-  flexDirection: "row",
-  alignItems: "center",
-  backgroundColor: "#fff",
-  marginHorizontal: 15,
-  marginTop: 15,
-  borderRadius: 14,
-  paddingHorizontal: 15,
-  height: 52,
-  elevation: 3,
-  borderWidth: 1.5,
-  borderColor: "#6B4A35",
-},
+  container: {
+    flex: 1,
+    backgroundColor: "#F8F3EC",
+  },
 
-    searchInput: {
-      flex: 1,
-      fontSize: 16,
-      color: "#333",
-    },
+  scrollContent: {
+    paddingBottom: 30,
+  },
 
-    searchIcon: {
-      fontSize: 30,
-      color: "#777",
-    },
+  /* HEADER */
 
-    heroSection: {
-      height: 250,
-      marginHorizontal: 15,
-      marginTop: 15,
-      justifyContent:
-        "flex-end",
-      borderRadius: 20,
-      overflow: "hidden",
-    },
+  brand: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
 
-    heroImage: {
-      borderRadius: 20,
-      width: 400,
-      height: 300,
-    },
+  brandLogo: {
+    width: 44,
+    height: 44,
+    marginRight: -7,
+    transform: [{ translateY: -5 }],
+  },
 
-    overlay: {
-      backgroundColor:
-        "rgba(0,0,0,0.30)",
-      borderRadius: 20,
-      padding: 18,
-      height: "100%",
-      justifyContent:
-        "center",
-    },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingTop: 15,
+    paddingBottom: 20,
+  },
 
-    heroTitle: {
-      paddingTop:95,
-      color: "#fff",
-      fontSize: 25,
-      fontWeight: "600",
-      lineHeight: 38,
-      width: "75%",
-    },
-    heroText: {
-      color: "#fff",
-      fontSize: 13,
-      fontWeight: "600",
-      lineHeight: 18,
-      width: "75%",
-    },
-    section: {
-      marginTop: 25,
-      paddingHorizontal: 15,
-    },
+  logoText: {
+    fontSize: 25,
+    fontWeight: "700",
+    color: "#6B4A35",
+    letterSpacing: -1,
+  },
 
-    cardsRow: {
-      flexDirection: "row",
-      justifyContent:
-        "space-between",
-    },
-card: {
-  width: "31%",
-  backgroundColor: "#f8f8f8",
-  borderRadius: 18,
-  overflow: "hidden",
-  paddingBottom: 15,
-  elevation: 3,
-  borderWidth: 1.5,
-  borderColor: "#6B4A35",
-},
-    cardImage: {
-      width: "100%",
-      height: 120,
-      borderTopLeftRadius: 18,
-      borderTopRightRadius: 18,
-    },
-    cardTitle: {
-      textAlign: "center",
-      marginTop: 10,
-      fontSize: 16,
-      fontWeight: "700",
-      color: "#6B4A35",
-      paddingHorizontal: 5,
-    },
-aiCard: {
-  backgroundColor: "#ffffff",
-  marginHorizontal: 15,
-  marginTop: 30,
-  marginBottom: 30,
-  borderRadius: 20,
-  padding: 18,
-  flexDirection: "row",
-  alignItems: "center",
-  elevation: 3,
+  logoSubtitle: {
+    fontSize: 10,
+    color: "#493628",
+    letterSpacing: 2,
+    marginTop: 3,
+  },
 
-  borderWidth: 1.5,
-  borderColor: "#6B4A35",
-},
-    aiIcon: {
-      width: 75,
-      height: 75,
-      borderRadius: 12,
-    },
-    aiTitle: {
-      fontSize: 20,
-      fontWeight: "700",
-      color: "#333",
-    },
-    aiSubtitle: {
-      color: "#777",
-      marginTop: 4,
-      width: 180,
-    },
-  });
+  notificationButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#EFE3D6",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  notificationDot: {
+    position: "absolute",
+    right: 7,
+    top: 6,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: "#E9534F",
+  },
+
+  /* HERO */
+
+  heroSection: {
+    height: 265,
+    marginHorizontal: 15,
+    borderRadius: 20,
+    overflow: "hidden",
+    justifyContent: "center",
+  },
+
+  heroImage: {
+    borderRadius: 20,
+  },
+
+  overlay: {
+    backgroundColor: "rgba(67,39,22,0.62)",
+    padding: 20,
+    height: "100%",
+    justifyContent: "center",
+  },
+
+  heroSmallText: {
+    color: "#E8D5BF",
+    fontSize: 10,
+    letterSpacing: 2,
+    marginBottom: 10,
+  },
+
+  heroTitle: {
+    color: "#FFFFFF",
+    fontSize: 28,
+    fontWeight: "600",
+  },
+
+  heroTitleGold: {
+    color: "#E8B988",
+    fontSize: 29,
+    fontWeight: "700",
+    marginBottom: 12,
+  },
+
+  heroText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    lineHeight: 19,
+    width: "78%",
+  },
+
+  /* SEARCH */
+
+  searchContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    marginHorizontal: 15,
+    marginTop: 20,
+    borderRadius: 28,
+    paddingHorizontal: 17,
+    height: 55,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: "#D9C8B7",
+  },
+
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: "#333",
+    marginHorizontal: 12,
+  },
+
+  noResults: {
+    marginTop: 24,
+    marginHorizontal: 20,
+    color: "#6B4A35",
+    fontSize: 14,
+    textAlign: "center",
+  },
+
+  /* SECTION */
+
+  section: {
+    marginTop: 25,
+    paddingHorizontal: 15,
+  },
+
+  sectionTitle: {
+    fontSize: 19,
+    fontWeight: "700",
+    color: "#493628",
+    marginBottom: 15,
+  },
+
+  /* DESIGN CARDS */
+
+  cardsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+
+  card: {
+    width: (width - 55) / 3,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    overflow: "hidden",
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: "#D9C8B7",
+  },
+
+  cardImage: {
+    width: "100%",
+    height: 110,
+  },
+
+  cardBottom: {
+    minHeight: 58,
+    backgroundColor: "#6B4A35",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 8,
+  },
+
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+
+  cardSubTitle: {
+    fontSize: 10,
+    fontWeight: "500",
+    color: "#FFFFFF",
+    textAlign: "center",
+    marginTop: 3,
+  },
+
+  /* STYLE BUTTONS */
+
+  stylesRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+
+  styleButton: {
+    width: (width - 55) / 3,
+    minHeight: 80,
+    borderRadius: 17,
+    borderWidth: 1.5,
+    borderColor: "#CBB6A2",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+  },
+
+  styleButtonText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#6B4A35",
+    marginTop: 7,
+  },
+
+  /* AI */
+
+  aiCard: {
+    backgroundColor: "#6B4A35",
+    marginHorizontal: 15,
+    marginTop: 30,
+    borderRadius: 22,
+    padding: 18,
+    minHeight: 125,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    elevation: 3,
+  },
+
+  aiLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+  },
+
+  aiIcon: {
+    width: 65,
+    height: 65,
+    borderRadius: 12,
+  },
+
+  aiTextContainer: {
+    flex: 1,
+    marginLeft: 13,
+  },
+
+  aiTitle: {
+    fontSize: 19,
+    fontWeight: "700",
+    color: "#FFFFFF",
+    marginBottom: 7,
+  },
+
+  aiSubtitle: {
+    color: "#F0E0D1",
+    fontSize: 11,
+    lineHeight: 17,
+  },
+
+  aiArrow: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#E9D3BD",
+    justifyContent: "center",
+    alignItems: "center",
+    marginLeft: 8,
+  },
+
+});

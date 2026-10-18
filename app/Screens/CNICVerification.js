@@ -1,13 +1,13 @@
 import React, { useState } from "react";
-import {View,Text,TextInput,TouchableOpacity,StyleSheet,
-  SafeAreaView,KeyboardAvoidingView,Platform,ScrollView,
-} from "react-native";
+import { View, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator } from 'react-native';
+import Text from './ThemedText';
 
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { supabase } from '../../Supabase';
 
 export default function CNICVerification({ navigation }) {
   const [cnic, setCnic] = useState("");
+  const [saving, setSaving] = useState(false);
 
   // CNIC format: XXXXX-XXXXXXX-X
   const formatCNIC = (text) => {
@@ -44,13 +44,39 @@ export default function CNICVerification({ navigation }) {
       return;
     }
 
-    const { data: { user } } = await supabase.auth.getUser();
-    const { error } = await supabase.from('profiles').update({ cnic }).eq('id', user?.id);
-    if (error) {
-      alert(`Unable to save CNIC: ${error.message}`);
-      return;
+    try {
+      setSaving(true);
+
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        alert("Unable to find logged in user.");
+        setSaving(false);
+        return;
+      }
+
+      // Ye pehli screen hai jahan architect_profile ka row
+      // create hota hai, isliye update ki jagah upsert use kiya hai
+      const { error } = await supabase
+        .from('architect_profile')
+        .upsert(
+          { id: user.id, cnic_no: cnic },
+          { onConflict: 'id' }
+        );
+
+      setSaving(false);
+
+      if (error) {
+        alert(`Unable to save CNIC: ${error.message}`);
+        return;
+      }
+
+      navigation.navigate('CNICImage');
+    } catch (error) {
+      setSaving(false);
+      console.log("CNIC Save Error:", error);
+      alert("Unable to save CNIC. Please try again.");
     }
-    navigation.navigate('CNICImage');
   };
 
   return (
@@ -203,15 +229,23 @@ export default function CNICVerification({ navigation }) {
                 : styles.buttonInactive,
             ]}
             activeOpacity={0.85}
+            disabled={saving}
             onPress={handleContinue}>
-            <Text style={styles.continueText}>
-              Continue
-            </Text>
 
-            <Ionicons
-              name="arrow-forward"
-              size={28}
-              color="#FFFFFF"/>
+            {saving ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <Text style={styles.continueText}>
+                  Continue
+                </Text>
+
+                <Ionicons
+                  name="arrow-forward"
+                  size={28}
+                  color="#FFFFFF"/>
+              </>
+            )}
           </TouchableOpacity>
 
           {/* Support */}

@@ -1,34 +1,28 @@
-import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Image,
-  Alert,
-  ScrollView,
-  Modal,
-  TextInput,
-  FlatList,
-} from "react-native";
+
+import React, { useEffect, useState } from "react";
+import { View, StyleSheet, TouchableOpacity, Image, Alert, ScrollView, Modal, TextInput, FlatList } from 'react-native';
+import Text from './ThemedText';
 
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { supabase } from '../../Supabase';
-import { clearSession } from '../redux/Slices/HomeDataSlice';
+import { clearSession } from '../../redux/Slices/HomeDataSlice';
+import { useTheme } from "../Theme/ThemeProvider";
 
 const Profile = ({ navigation }) => {
+  const { theme, darkMode } = useTheme();
   const dispatch = useDispatch();
+  const authUser = useSelector((state) => state.home.user);
+
   // ================= PROFILE DATA =================
 
   const [profileImage, setProfileImage] = useState(
     "https://randomuser.me/api/portraits/women/44.jpg"
   );
 
-  const [name, setName] = useState("Asma Zulfiqar");
-  const [email, setEmail] = useState("asma@example.com");
-  const [password, setPassword] = useState("12345678");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
 
   // ================= EDIT PROFILE =================
 
@@ -36,14 +30,44 @@ const Profile = ({ navigation }) => {
 
   const [editName, setEditName] = useState(name);
   const [editEmail, setEditEmail] = useState(email);
-  const [editPassword, setEditPassword] = useState(password);
+  const [editPassword, setEditPassword] = useState("");
 
-  // ================= ACCOUNT =================
+  useEffect(() => {
+    let isActive = true;
 
-  const [showAccount, setShowAccount] = useState(false);
+    const loadClientProfile = async () => {
+      const user = authUser?.id ? authUser : (await supabase.auth.getUser()).data?.user;
+      if (!user?.id) return;
 
-  const [bankId, setBankId] = useState("PK12ABCD34567890");
-  const [editBankId, setEditBankId] = useState(bankId);
+      const [{ data: profile }, { data: account }] = await Promise.all([
+        supabase
+        .from('profiles')
+        .select('name, avatar_url')
+        .eq('id', user.id)
+        .maybeSingle(),
+        supabase
+          .from('users')
+          .select('full_name, surname')
+          .eq('id', user.id)
+          .maybeSingle(),
+      ]);
+
+      if (!isActive) return;
+
+      const metadata = user.user_metadata || {};
+      const displayName = [
+        account?.full_name || metadata.full_name,
+        account?.surname || metadata.surname,
+      ].filter(Boolean).join(' ');
+
+      setName(displayName || user.email?.split('@')[0] || '');
+      setEmail(user.email || '');
+      if (profile?.avatar_url) setProfileImage(profile.avatar_url);
+    };
+
+    loadClientProfile();
+    return () => { isActive = false; };
+  }, [authUser]);
 
   // ================= PAYMENT HISTORY =================
 
@@ -125,7 +149,32 @@ const Profile = ({ navigation }) => {
     });
 
     if (!result.canceled) {
-      setProfileImage(result.assets[0].uri);
+      try {
+        const userId = authUser?.id || (await supabase.auth.getUser()).data?.user?.id;
+        if (!userId) throw new Error('Please sign in again to save your profile picture.');
+
+        const asset = result.assets[0];
+        const extension = asset.uri.split('?')[0].split('.').pop()?.toLowerCase();
+        const imageType = extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg';
+        const safeExtension = imageType === 'image/png' ? 'png' : imageType === 'image/webp' ? 'webp' : 'jpg';
+        const imageBody = await (await fetch(asset.uri)).arrayBuffer();
+        const imagePath = `${userId}/client-avatar-${Date.now()}.${safeExtension}`;
+        const { error: uploadError } = await supabase.storage
+          .from('public-profile')
+          .upload(imagePath, imageBody, { contentType: imageType });
+        if (uploadError) throw uploadError;
+
+        const imageUrl = supabase.storage.from('public-profile').getPublicUrl(imagePath).data.publicUrl;
+        const { error: profileError } = await supabase
+          .from('profiles')
+          .update({ avatar_url: imageUrl })
+          .eq('id', userId);
+        if (profileError) throw profileError;
+
+        setProfileImage(imageUrl);
+      } catch (error) {
+        Alert.alert('Unable to save profile picture', error?.message || 'Please try again.');
+      }
     }
   };
 
@@ -134,58 +183,60 @@ const Profile = ({ navigation }) => {
   const openEditProfile = () => {
     setEditName(name);
     setEditEmail(email);
-    setEditPassword(password);
+    setEditPassword("");
     setShowEditProfile(true);
   };
 
-  const saveProfile = () => {
+  const saveProfile = async () => {
     if (
       editName.trim() === "" ||
-      editEmail.trim() === "" ||
-      editPassword.trim() === ""
+      editEmail.trim() === ""
     ) {
       Alert.alert(
         "Required Fields",
-        "Please fill all the fields."
+        "Please enter your name and email."
       );
       return;
     }
 
-    setName(editName);
-    setEmail(editEmail);
-    setPassword(editPassword);
+    const userId = authUser?.id || (await supabase.auth.getUser()).data?.user?.id;
+    const authUpdates = {};
+    if (editEmail.trim().toLowerCase() !== (authUser?.email || email).toLowerCase()) {
+      authUpdates.email = editEmail.trim().toLowerCase();
+    }
+    if (editPassword.trim()) authUpdates.password = editPassword;
 
+    if (Object.keys(authUpdates).length) {
+      const { error: authError } = await supabase.auth.updateUser(authUpdates);
+      if (authError) {
+        Alert.alert('Account update failed', authError.message);
+        return;
+      }
+    }
+
+    if (userId) {
+      const nameParts = editName.trim().split(/\s+/);
+      const { error } = await supabase
+        .from('users')
+        .update({
+          full_name: nameParts[0] || '',
+          surname: nameParts.slice(1).join(' '),
+        })
+        .eq('id', userId);
+
+      if (error) {
+        Alert.alert('Profile update failed', error.message);
+        return;
+      }
+    }
+
+    setName(editName.trim());
+    setEmail(editEmail.trim().toLowerCase());
     setShowEditProfile(false);
 
     Alert.alert(
       "Profile Updated",
       "Your profile has been updated successfully."
-    );
-  };
-
-  // ================= ACCOUNT =================
-
-  const openAccount = () => {
-    setEditBankId(bankId);
-    setShowAccount(true);
-  };
-
-  const saveBankId = () => {
-    if (editBankId.trim() === "") {
-      Alert.alert(
-        "Bank ID Required",
-        "Please enter your Bank ID."
-      );
-      return;
-    }
-
-    setBankId(editBankId);
-
-    setShowAccount(false);
-
-    Alert.alert(
-      "Bank ID Updated",
-      "Your Bank ID has been updated successfully."
     );
   };
 
@@ -222,11 +273,11 @@ const Profile = ({ navigation }) => {
 
   const renderPaymentItem = ({ item }) => (
     <TouchableOpacity
-      style={styles.paymentItem}
+      style={[styles.paymentItem, darkMode && { backgroundColor: theme.card, borderBottomColor: theme.border }]}
       activeOpacity={0.8}
       onPress={() => openPaymentDetail(item)}
     >
-      <View style={styles.paymentIcon}>
+      <View style={[styles.paymentIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
         <Ionicons
           name="card-outline"
           size={23}
@@ -268,7 +319,7 @@ const Profile = ({ navigation }) => {
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, darkMode && { backgroundColor: theme.background }]}
       showsVerticalScrollIndicator={false}
     >
 
@@ -316,7 +367,7 @@ const Profile = ({ navigation }) => {
         {/* EDIT PROFILE */}
 
         <TouchableOpacity
-          style={styles.editButton}
+          style={[styles.editButton, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}
           activeOpacity={0.8}
           onPress={openEditProfile}
         >
@@ -335,19 +386,19 @@ const Profile = ({ navigation }) => {
 
       {/* ================= MENU ================= */}
 
-      <View style={styles.menuContainer}>
+      <View style={[styles.menuContainer, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
 
-        {/* ACCOUNT */}
+        {/* REQUEST RECORDS */}
 
         <TouchableOpacity
           style={styles.menuItem}
           activeOpacity={0.7}
-          onPress={openAccount}
+          onPress={() => navigation.navigate("ProjectRequest")}
         >
 
-          <View style={styles.iconBox}>
+          <View style={[styles.iconBox, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons
-              name="wallet-outline"
+              name="document-text-outline"
               size={23}
               color="#6D4D35"
             />
@@ -356,11 +407,11 @@ const Profile = ({ navigation }) => {
           <View style={styles.menuTextContainer}>
 
             <Text style={styles.menuTitle}>
-              Account
+              Request Records
             </Text>
 
             <Text style={styles.menuSubtitle}>
-              Manage your bank account
+              View your project request records
             </Text>
 
           </View>
@@ -381,7 +432,7 @@ const Profile = ({ navigation }) => {
           onPress={() => setShowPayments(true)}
         >
 
-          <View style={styles.iconBox}>
+          <View style={[styles.iconBox, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons
               name="receipt-outline"
               size={23}
@@ -417,7 +468,7 @@ const Profile = ({ navigation }) => {
           onPress={() => setShowAbout(true)}
         >
 
-          <View style={styles.iconBox}>
+          <View style={[styles.iconBox, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons
               name="information-circle-outline"
               size={23}
@@ -453,7 +504,7 @@ const Profile = ({ navigation }) => {
           onPress={() => navigation.navigate("Setting")}
         >
 
-          <View style={styles.iconBox}>
+          <View style={[styles.iconBox, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons
               name="settings-outline"
               size={23}
@@ -489,7 +540,7 @@ const Profile = ({ navigation }) => {
           onPress={handleLogout}
         >
 
-          <View style={styles.logoutIconBox}>
+          <View style={[styles.logoutIconBox, darkMode && { backgroundColor: theme.cardMuted }]}>
             <Ionicons
               name="log-out-outline"
               size={23}
@@ -524,103 +575,6 @@ const Profile = ({ navigation }) => {
       </Text>
 
       {/* ================================================= */}
-      {/* ACCOUNT POPUP */}
-      {/* ================================================= */}
-
-      <Modal
-        visible={showAccount}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setShowAccount(false)}
-      >
-
-        <View style={styles.modalBackground}>
-
-          <View style={styles.accountModal}>
-
-            {/* HEADER */}
-
-            <View style={styles.modalHeader}>
-
-              <View>
-                <Text style={styles.modalTitle}>
-                  Account
-                </Text>
-
-                <Text style={styles.modalSmallText}>
-                  Your payment account information
-                </Text>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => setShowAccount(false)}
-              >
-                <Ionicons
-                  name="close"
-                  size={26}
-                  color="#555"
-                />
-              </TouchableOpacity>
-
-            </View>
-
-            {/* ACCOUNT ICON */}
-
-            <View style={styles.largeIconBox}>
-              <Ionicons
-                name="wallet"
-                size={34}
-                color="#6D4D35"
-              />
-            </View>
-
-            <Text style={styles.accountLabel}>
-              Current Bank ID
-            </Text>
-
-            <Text style={styles.currentBankId}>
-              {bankId}
-            </Text>
-
-            {/* CHANGE BANK ID */}
-
-            <Text style={styles.inputLabel}>
-              Change Bank ID
-            </Text>
-
-            <TextInput
-              style={styles.modalInput}
-              value={editBankId}
-              onChangeText={setEditBankId}
-              placeholder="Enter new Bank ID"
-              placeholderTextColor="#999"
-            />
-
-            <TouchableOpacity
-              style={styles.saveButton}
-              onPress={saveBankId}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.saveButtonText}>
-                Update Bank ID
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowAccount(false)}
-            >
-              <Text style={styles.cancelText}>
-                Close
-              </Text>
-            </TouchableOpacity>
-
-          </View>
-
-        </View>
-
-      </Modal>
-
-      {/* ================================================= */}
       {/* PAYMENT HISTORY POPUP */}
       {/* ================================================= */}
 
@@ -633,7 +587,7 @@ const Profile = ({ navigation }) => {
 
         <View style={styles.modalBackground}>
 
-          <View style={styles.paymentModal}>
+          <View style={[styles.paymentModal, darkMode && { backgroundColor: theme.card }]}>
 
             {/* HEADER */}
 
@@ -665,7 +619,7 @@ const Profile = ({ navigation }) => {
 
             {/* TOTAL */}
 
-            <View style={styles.totalPaymentBox}>
+              <View style={[styles.totalPaymentBox, darkMode && { backgroundColor: theme.cardMuted }]}>
 
               <View>
                 <Text style={styles.totalLabel}>
@@ -716,7 +670,7 @@ const Profile = ({ navigation }) => {
 
           {selectedPayment && (
 
-            <View style={styles.detailModal}>
+            <View style={[styles.detailModal, darkMode && { backgroundColor: theme.card }]}>
 
               {/* CLOSE */}
 
@@ -733,7 +687,7 @@ const Profile = ({ navigation }) => {
 
               {/* ICON */}
 
-              <View style={styles.successCircle}>
+              <View style={[styles.successCircle, darkMode && { backgroundColor: theme.cardMuted }]}>
                 <Ionicons
                   name="checkmark"
                   size={38}
@@ -757,7 +711,7 @@ const Profile = ({ navigation }) => {
 
               {/* DETAILS */}
 
-              <View style={styles.detailContainer}>
+              <View style={[styles.detailContainer, darkMode && { backgroundColor: theme.cardMuted }]}>
 
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>
@@ -851,9 +805,9 @@ const Profile = ({ navigation }) => {
 
         <View style={styles.modalBackground}>
 
-          <View style={styles.aboutModal}>
+          <View style={[styles.aboutModal, darkMode && { backgroundColor: theme.card }]}>
 
-            <View style={styles.aboutIcon}>
+            <View style={[styles.aboutIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Ionicons
                 name="information"
                 size={35}
@@ -912,7 +866,7 @@ const Profile = ({ navigation }) => {
 
         <View style={styles.modalBackground}>
 
-          <View style={styles.editModal}>
+          <View style={[styles.editModal, darkMode && { backgroundColor: theme.card }]}>
 
             <View style={styles.editHeader}>
 
@@ -939,7 +893,7 @@ const Profile = ({ navigation }) => {
             </Text>
 
             <TextInput
-              style={styles.modalInput}
+              style={[styles.modalInput, darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text }]}
               value={editName}
               onChangeText={setEditName}
               placeholder="Enter your name"
@@ -953,7 +907,7 @@ const Profile = ({ navigation }) => {
             </Text>
 
             <TextInput
-              style={styles.modalInput}
+              style={[styles.modalInput, darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text }]}
               value={editEmail}
               onChangeText={setEditEmail}
               placeholder="Enter your email"
@@ -969,7 +923,7 @@ const Profile = ({ navigation }) => {
             </Text>
 
             <TextInput
-              style={styles.modalInput}
+              style={[styles.modalInput, darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text }]}
               value={editPassword}
               onChangeText={setEditPassword}
               placeholder="Enter new password"
@@ -1168,13 +1122,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
 
-  accountModal: {
-    width: "100%",
-    backgroundColor: "#FFFFFF",
-    borderRadius: 20,
-    padding: 23,
-  },
-
   paymentModal: {
     width: "100%",
     maxHeight: "88%",
@@ -1223,34 +1170,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#888888",
     marginTop: 4,
-  },
-
-  /* ACCOUNT */
-
-  largeIconBox: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
-    backgroundColor: "#F0E9E4",
-    justifyContent: "center",
-    alignItems: "center",
-    alignSelf: "center",
-    marginBottom: 15,
-  },
-
-  accountLabel: {
-    textAlign: "center",
-    color: "#777777",
-    fontSize: 13,
-  },
-
-  currentBankId: {
-    textAlign: "center",
-    fontSize: 17,
-    fontWeight: "700",
-    color: "#3B2E27",
-    marginTop: 5,
-    marginBottom: 10,
   },
 
   /* INPUT */

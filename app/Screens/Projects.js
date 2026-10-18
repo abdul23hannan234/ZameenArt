@@ -1,66 +1,247 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
-  Text,
   StyleSheet,
   SafeAreaView,
   TextInput,
   TouchableOpacity,
   ScrollView,
-} from "react-native";
+  ActivityIndicator,
+  RefreshControl,
+} from 'react-native';
+import Text from './ThemedText';
 import { Ionicons } from "@expo/vector-icons";
+import { useSelector } from "react-redux";
+import { useTheme } from "../Theme/ThemeProvider";
+import { supabase } from '@/Supabase';
 
-const projectsData = [
-  {
-    id: "1",
-    name: "Modern House Design",
-    client: "Ahmed Ali",
-    type: "Residential",
-    budget: "Rs. 8,500,000",
-    status: "Active",
-    progress: 65,
-  },
-  {
-    id: "2",
-    name: "5 Marla House Plan",
-    client: "Sara Khan",
-    type: "Residential",
-    budget: "Rs. 5,500,000",
-    status: "Pending",
-    progress: 20,
-  },
-  {
-    id: "3",
-    name: "Villa Exterior & Interior",
-    client: "Ali Raza",
-    type: "Villa",
-    budget: "Rs. 15,000,000",
-    status: "Completed",
-    progress: 100,
-  },
-  {
-    id: "4",
-    name: "Commercial Plaza Design",
-    client: "Usman Malik",
-    type: "Commercial",
-    budget: "Rs. 25,000,000",
-    status: "Active",
-    progress: 45,
-  },
-  {
-    id: "5",
-    name: "10 Marla House",
-    client: "Hassan Ahmed",
-    type: "Residential",
-    budget: "Rs. 12,000,000",
-    status: "Pending",
-    progress: 10,
-  },
-];
+// =========================================================
+// CONFIG (Freelancer.js wali config ke barabar rakhein)
+// =========================================================
+const CLIENT_TABLE = 'client_profile';
+const CLIENT_NAME_COLUMN = 'full_name';
+const REQUEST_CLIENT_FK = 'client_id';
+
+const NOTIF_TABLE = 'notifications';
+const NOTIF_USER_COL = 'user_id';
+const NOTIF_TYPE_COL = 'type';
+const NOTIF_REQUEST_TYPE = 'project_request';
+const NOTIF_REQUEST_ID_COL = 'request_id';
+
+// =========================================================
+// HELPERS
+// =========================================================
+const formatBudget = (amount) => {
+  const n = Number(amount) || 0;
+  return `Rs. ${n.toLocaleString('en-US')}`;
+};
+
+// DB status -> UI status
+const STATUS_LABEL = {
+  pending: "Pending",
+  accepted: "Active",
+  completed: "Completed",
+};
+
+const mapProject = (row, clientMap, progressMap) => {
+  const status = STATUS_LABEL[row._status] || "Pending";
+  const rawProgress = Number(progressMap[String(row.id)]) || 0;
+
+  return {
+    id: String(row.id),
+    // project type hi project ka title hai
+    name: row.project_type || row.title || "Untitled Project",
+    client:
+      clientMap[String(row[REQUEST_CLIENT_FK])] || row.client_name || "Client",
+    type: row.plot_size || row.location || "-",
+    budget: formatBudget(row.budget),
+    status,
+    progress:
+      status === "Completed" ? 100 : status === "Pending" ? 0 : Math.min(100, rawProgress),
+    sortDate: row._sortDate || row.created_at,
+  };
+};
 
 export default function Projects({ navigation }) {
+  const { theme, darkMode } = useTheme();
   const [selectedTab, setSelectedTab] = useState("All");
   const [search, setSearch] = useState("");
+
+  // =====================================================
+  // USER (architect) from redux
+  // =====================================================
+  const homeData = useSelector((state) => state.home);
+  const userId = homeData?.user?.id;
+
+  // =====================================================
+  // DYNAMIC STATE
+  // =====================================================
+  const [projectsData, setProjectsData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+
+  // =====================================================
+  // FETCH PROJECTS
+  // Active    = accepted   (is architect ne accept kiye)
+  // Completed = completed
+  // Pending   = client ki bheji hui, abhi jawab nahi diya
+  // =====================================================
+  const fetchProjects = useCallback(async () => {
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setLoadError(null);
+
+      const [ownRes, progRes, notifRes, rejRes] = await Promise.all([
+        // accept kiye hue + mukammal projects
+        supabase
+          .from('project_requests')
+          .select('*')
+          .eq('architect_id', userId)
+          .in('status', ['accepted', 'completed']),
+
+        // progress (tasks ke hisaab se)
+        supabase
+          .from('architect_project_details')
+          .select('project_id, progress_percent')
+          .eq('architect_id', userId),
+
+        // client ki bheji hui request notifications
+        supabase
+          .from(NOTIF_TABLE)
+          .select('*')
+          .eq(NOTIF_USER_COL, userId)
+          .eq(NOTIF_TYPE_COL, NOTIF_REQUEST_TYPE),
+
+        // reject ki hui requests
+        supabase.from('rejected_requests').select('request_id').eq('architect_id', userId),
+      ]);
+
+      if (ownRes.error) throw ownRes.error;
+      if (progRes.error) console.log('Progress fetch error:', progRes.error.message);
+
+      // progress map
+      const progressMap = {};
+      (progRes.data || []).forEach((p) => {
+        progressMap[String(p.project_id)] = p.progress_percent;
+      });
+
+      // active + completed rows
+      const ownRows = (ownRes.data || []).map((r) => ({
+        ...r,
+        _status: r.status,
+        _sortDate: r.accepted_at || r.created_at,
+      }));
+
+      // pending rows (notifications se)
+      const rejectedIds = new Set((rejRes.data || []).map((r) => String(r.request_id)));
+      const notifRows = (notifRes.data || []).filter(
+        (n) => n[NOTIF_REQUEST_ID_COL] && !rejectedIds.has(String(n[NOTIF_REQUEST_ID_COL]))
+      );
+      const notifByRequest = {};
+      notifRows.forEach((n) => {
+        notifByRequest[String(n[NOTIF_REQUEST_ID_COL])] = n;
+      });
+
+      let pendingRows = [];
+      const pendingIds = Object.keys(notifByRequest);
+      if (pendingIds.length > 0) {
+        const { data: pendingData, error: pendingError } = await supabase
+          .from('project_requests')
+          .select('*')
+          .in('id', pendingIds)
+          .eq('status', 'pending');
+
+        if (pendingError) throw pendingError;
+
+        pendingRows = (pendingData || []).map((r) => ({
+          ...r,
+          _status: 'pending',
+          _sortDate: notifByRequest[String(r.id)]?.created_at || r.created_at,
+        }));
+      }
+
+      const allRows = [...ownRows, ...pendingRows];
+
+      // client ke naam
+      const clientIds = [
+        ...new Set(allRows.map((r) => r[REQUEST_CLIENT_FK]).filter(Boolean)),
+      ];
+      const clientMap = {};
+      if (clientIds.length > 0) {
+        const { data: clients, error: clientError } = await supabase
+          .from(CLIENT_TABLE)
+          .select(`id, ${CLIENT_NAME_COLUMN}`)
+          .in('id', clientIds);
+
+        if (clientError) {
+          console.log('Client names fetch error:', clientError.message);
+        } else {
+          (clients || []).forEach((c) => {
+            clientMap[String(c.id)] = c[CLIENT_NAME_COLUMN];
+          });
+        }
+      }
+
+      const list = allRows
+        .map((row) => mapProject(row, clientMap, progressMap))
+        .sort((a, b) => new Date(b.sortDate) - new Date(a.sortDate));
+
+      setProjectsData(list);
+    } catch (err) {
+      console.log('Projects fetch error:', err?.message || err);
+      setLoadError("Projects load nahi ho sake. Neeche kheench kar dobara try karein.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    fetchProjects();
+  }, [fetchProjects]);
+
+  // screen par wapas aane par refresh
+  useEffect(() => {
+    if (!navigation?.addListener) return;
+    const unsubscribe = navigation.addListener('focus', () => {
+      fetchProjects();
+    });
+    return unsubscribe;
+  }, [navigation, fetchProjects]);
+
+  // realtime: request / task / notification badalte hi update
+  useEffect(() => {
+    if (!userId) return;
+
+    const channel = supabase
+      .channel(`architect-projects-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_requests' }, () =>
+        fetchProjects()
+      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_tasks' }, () =>
+        fetchProjects()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: NOTIF_TABLE, filter: `${NOTIF_USER_COL}=eq.${userId}` },
+        () => fetchProjects()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [userId, fetchProjects]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    fetchProjects();
+  };
 
   const filteredProjects = projectsData.filter((project) => {
     const matchesTab =
@@ -80,10 +261,18 @@ export default function Projects({ navigation }) {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#6D4D35"
+            colors={['#6D4D35']}
+          />
+        }
       >
         {/* Header */}
         <View style={styles.header}>
@@ -94,24 +283,27 @@ export default function Projects({ navigation }) {
             </Text>
           </View>
 
-          <TouchableOpacity style={styles.notificationButton}>
+          <TouchableOpacity
+            style={[styles.notificationButton, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}
+            onPress={() => navigation?.navigate && navigation.navigate('Notifications')}
+          >
             <Ionicons
               name="notifications-outline"
               size={23}
-              color="#6D4D35"/>
+              color={darkMode ? theme.text : "#6D4D35"}/>
           </TouchableOpacity>
         </View>
 
         {/* Search */}
-        <View style={styles.searchBox}>
+        <View style={[styles.searchBox, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
           <Ionicons
             name="search-outline"
             size={21}
-            color="#777"/>
+            color={darkMode ? theme.subText : "#777"}/>
           <TextInput
-            style={styles.searchInput}
+            style={[styles.searchInput, darkMode && { color: theme.text }]}
             placeholder="Search projects..."
-            placeholderTextColor="#999"
+            placeholderTextColor={darkMode ? theme.subText : "#999"}
             value={search}
             onChangeText={setSearch}/>
 
@@ -120,20 +312,20 @@ export default function Projects({ navigation }) {
               <Ionicons
                 name="close-circle"
                 size={20}
-                color="#999" />
+                color={darkMode ? theme.subText : "#999"} />
             </TouchableOpacity> )}
         </View>
 
         {/* Status Summary */}
         <View style={styles.summaryContainer}>
-          <View style={styles.summaryCard}>
+          <View style={[styles.summaryCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={styles.summaryNumber}>
               {projectsData.length}
             </Text>
             <Text style={styles.summaryText}>Total</Text>
           </View>
 
-          <View style={styles.summaryCard}>
+          <View style={[styles.summaryCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={styles.summaryNumber}>
               {projectsData.filter(
                 (item) => item.status === "Active"
@@ -142,7 +334,7 @@ export default function Projects({ navigation }) {
             <Text style={styles.summaryText}>Active</Text>
           </View>
 
-          <View style={styles.summaryCard}>
+          <View style={[styles.summaryCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={styles.summaryNumber}>
               {projectsData.filter(
                 (item) => item.status === "Pending"
@@ -151,7 +343,7 @@ export default function Projects({ navigation }) {
             <Text style={styles.summaryText}>Pending</Text>
           </View>
 
-          <View style={styles.summaryCard}>
+          <View style={[styles.summaryCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={styles.summaryNumber}>
               {projectsData.filter(
                 (item) => item.status === "Completed"
@@ -171,6 +363,7 @@ export default function Projects({ navigation }) {
               key={tab}
               style={[
                 styles.tab,
+                darkMode && { backgroundColor: theme.card, borderColor: theme.border },
                 selectedTab === tab && styles.activeTab, ]}
               onPress={() => setSelectedTab(tab)} >
               <Text
@@ -192,9 +385,28 @@ export default function Projects({ navigation }) {
         </View>
 
         {/* Project Cards */}
-        {filteredProjects.length > 0 ? (
+        {loading ? (
+          <View style={styles.emptyContainer}>
+            <ActivityIndicator size="large" color="#6D4D35" />
+          </View>
+        ) : loadError ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons
+              name="cloud-offline-outline"
+              size={55}
+              color="#aaa"/>
+
+            <Text style={styles.emptyTitle}>
+              Something went wrong
+            </Text>
+
+            <Text style={styles.emptyText}>
+              {loadError}
+            </Text>
+          </View>
+        ) : filteredProjects.length > 0 ? (
           filteredProjects.map((project) => (
-            <View key={project.id} style={styles.projectCard}>
+            <View key={project.id} style={[styles.projectCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
               
               {/* Card Top */}
               <View style={styles.cardTop}>
@@ -292,10 +504,12 @@ export default function Projects({ navigation }) {
                 style={styles.viewButton}
                 onPress={() => {
                   if (navigation) {
-                    navigation.navigate("ProjectDetails", {
+                    navigation.navigate("ViewProject", {
                       projectId: project.id,
                       projectName: project.name,
-                    }); }
+                      project,
+                    });
+                  }
                 }} >
                 <Text style={styles.viewButtonText}>
                   View Project
@@ -325,6 +539,7 @@ export default function Projects({ navigation }) {
           </View>
         )}
       </ScrollView>
+
     </SafeAreaView>
   );}
 
@@ -343,7 +558,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginTop: 18,
+    marginTop: 30,
     marginBottom: 18,
   },
 
@@ -532,15 +747,12 @@ const styles = StyleSheet.create({
   activeStatusText: {
     color: "#2E7D32",
   },
-
   pendingStatusText: {
     color: "#C77700",
   },
-
   completedStatusText: {
     color: "#315385",
   },
-
   detailsRow: {
     flexDirection: "row",
     justifyContent: "space-between",

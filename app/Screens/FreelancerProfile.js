@@ -1,109 +1,155 @@
-import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Image,
-  TouchableOpacity,
-  StatusBar,
-  Dimensions,
-  Modal,
-} from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import { View, StyleSheet, ScrollView, Image, TouchableOpacity, StatusBar, Dimensions, Modal, ActivityIndicator } from 'react-native';
+import Text from './ThemedText';
+import { useTheme } from "../Theme/ThemeProvider";
+import { supabase } from "../../Supabase";
 
 import { Ionicons } from "@expo/vector-icons";
 
 const { width, height } = Dimensions.get("window");
 
-const services = [
-  {
-    title: "2D Planning",
-    desc: "Professional 2D floor planning for modern and luxury homes.",
-    icon: "grid-outline",
-  },
-  {
-    title: "3D Interior",
-    desc: "Creative interior designs with realistic 3D visualization.",
-    icon: "cube-outline",
-  },
-  {
-    title: "3D Exterior",
-    desc: "Modern exterior architecture for beautiful dream houses.",
-    icon: "home-outline",
-  },
+const SERVICE_ICONS = ["grid-outline", "cube-outline", "home-outline"];
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
-// ================= PROJECT DATA =================
+const formatDate = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (isNaN(date.getTime())) return "";
+  return `${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+};
 
-const completedProjects = [
-  {
-    id: "1",
-    name: "Modern Luxury Villa",
-    type: "Residential Architecture",
-    location: "Lahore, Pakistan",
-    date: "August 2026",
-    rating: "5.0",
-    review:
-      "Excellent design and very professional work. The final result was beautiful.",
-  },
-  {
-    id: "2",
-    name: "Contemporary House",
-    type: "2D + 3D House Planning",
-    location: "Islamabad, Pakistan",
-    date: "July 2026",
-    rating: "4.9",
-    review:
-      "Very creative architect. The floor plan was exactly according to our requirements.",
-  },
-  {
-    id: "3",
-    name: "Luxury Interior Design",
-    type: "3D Interior Design",
-    location: "Karachi, Pakistan",
-    date: "June 2026",
-    rating: "4.8",
-    review:
-      "Amazing interior concepts and great attention to detail.",
-  },
-  {
-    id: "4",
-    name: "Modern Family Home",
-    type: "Complete House Design",
-    location: "Lahore, Pakistan",
-    date: "May 2026",
-    rating: "4.9",
-    review:
-      "Very cooperative and delivered the project on time.",
-  },
-  {
-    id: "5",
-    name: "Minimalist Villa",
-    type: "Exterior + Interior",
-    location: "Dubai, UAE",
-    date: "April 2026",
-    rating: "5.0",
-    review:
-      "Professional work with a beautiful modern design.",
-  },
-];
+const FreelancerProfile = ({ navigation, route }) => {
+  const { theme, darkMode } = useTheme();
 
-const FreelancerProfile = ({ navigation }) => {
+  const architectId = route?.params?.architectId;
+
+  // Search screen se aaya hua data foran dikhao, phir fresh data load karo
+  const [item, setItem] = useState(route?.params?.architect || null);
+  const [reviews, setReviews] = useState([]);
+  const [loading, setLoading] = useState(!route?.params?.architect);
+  const [unavailable, setUnavailable] = useState(false);
 
   // ================= PROJECT POPUP =================
 
   const [showProjects, setShowProjects] = useState(false);
 
+  const loadProfile = useCallback(async () => {
+    if (!architectId) {
+      setLoading(false);
+      return;
+    }
+
+    const [profileResult, reviewsResult] = await Promise.all([
+      supabase
+        .from("available_architects")
+        .select("*")
+        .eq("id", architectId)
+        .maybeSingle(),
+      supabase
+        .from("architect_reviews")
+        .select("*")
+        .eq("architect_id", architectId)
+        .order("completed_at", { ascending: false }),
+    ]);
+
+    if (profileResult.data) {
+      const [publicResult, accountResult] = await Promise.all([
+        supabase
+          .from("public_profile")
+          .select("id, display_name, headline, bio, city, specialization, experience_years, profile_image_url, portfolio, tools")
+          .eq("id", architectId)
+          .maybeSingle(),
+        supabase
+          .from("users")
+          .select("full_name, surname")
+          .eq("id", architectId)
+          .maybeSingle(),
+      ]);
+      const publicProfile = publicResult.data || {};
+      const accountProfile = accountResult.data || {};
+      const accountName = [accountProfile.full_name, accountProfile.surname].filter(Boolean).join(" ");
+      setItem({
+        ...profileResult.data,
+        ...publicProfile,
+        display_name: publicProfile.display_name || profileResult.data.display_name || accountName || "Freelancer",
+        city: publicProfile.city || profileResult.data.city || "",
+        profile_image_url: publicProfile.profile_image_url || profileResult.data.profile_image_url || "",
+        portfolio: publicProfile.portfolio || profileResult.data.portfolio || [],
+      });
+      setUnavailable(false);
+    } else if (!profileResult.error) {
+      // Ab available nahi (hide ya approval hata di gayi)
+      setUnavailable(true);
+    }
+
+    if (!reviewsResult.error) {
+      setReviews(reviewsResult.data || []);
+    }
+    setLoading(false);
+  }, [architectId]);
+
+  useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
+
+  if (loading) {
+    return (
+      <View style={[styles.mainContainer, styles.center, darkMode && { backgroundColor: theme.background }]}>
+        <ActivityIndicator color={darkMode ? theme.text : "#6D4D35"} />
+      </View>
+    );
+  }
+
+  if (!item || unavailable) {
+    return (
+      <View style={[styles.mainContainer, styles.center, darkMode && { backgroundColor: theme.background }]}>
+        <Ionicons name="person-outline" size={46} color="#888" />
+        <Text style={styles.unavailableText}>
+          This freelancer is not available right now.
+        </Text>
+        <TouchableOpacity style={styles.bottomCloseButton} onPress={() => navigation.goBack()}>
+          <Text style={styles.bottomCloseText}>Go back</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // ================= DYNAMIC DATA =================
+
+  const rawName = item.display_name || "Freelancer";
+  const name = /^ar\.?\s/i.test(rawName) ? rawName : `Ar. ${rawName}`;
+
+  const specialties = Array.isArray(item.specialization) ? item.specialization : [];
+  const tools = Array.isArray(item.tools) ? item.tools : [];
+  const portfolio = Array.isArray(item.portfolio)
+    ? item.portfolio.map((entry) =>
+        typeof entry === "string"
+          ? { title: entry, description: "", image_url: "" }
+          : entry
+      )
+    : [];
+
+  const reviewCount = reviews.length;
+  const avgRating = reviewCount
+    ? (reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / reviewCount).toFixed(1)
+    : null;
+  const projectCount = Math.max(reviewCount, portfolio.length);
+  const years = item.experience_years;
+
   return (
-    <View style={styles.mainContainer}>
+    <View style={[styles.mainContainer, darkMode && { backgroundColor: theme.background }]}>
 
       <ScrollView
-        style={styles.container}
+        style={[styles.container, darkMode && { backgroundColor: theme.background }]}
         showsVerticalScrollIndicator={false}
       >
 
         <StatusBar
-          backgroundColor="#6D4D35"
+          backgroundColor={darkMode ? theme.background : "#6D4D35"}
           barStyle="light-content"
         />
 
@@ -125,7 +171,11 @@ const FreelancerProfile = ({ navigation }) => {
           </TouchableOpacity>
 
           <Image
-            source={require("../../assets/images/pm 3.png")}
+            source={
+              item.profile_image_url
+                ? { uri: item.profile_image_url }
+                : require("../../assets/images/pm 3.png")
+            }
             style={styles.heroImage}
           />
 
@@ -140,23 +190,27 @@ const FreelancerProfile = ({ navigation }) => {
             <Text style={styles.heading}>
               I’m{" "}
               <Text style={styles.brown}>
-                Ar. Daniel Smith
+                {name}
               </Text>
             </Text>
 
-            <Text style={styles.heading}>
-              Expert House Planner
-            </Text>
+            {!!item.headline && (
+              <Text style={styles.heading}>
+                {item.headline}
+              </Text>
+            )}
 
-            <Text style={styles.heading}>
-              Based in USA
-            </Text>
+            {!!item.city && (
+              <Text style={styles.heading}>
+                Based in {item.city}
+              </Text>
+            )}
 
-            <Text style={styles.description}>
-              Professional architect with 8+
-              years experience in 2D planning,
-              interior and exterior design.
-            </Text>
+            {!!item.bio && (
+              <Text style={styles.description} numberOfLines={4}>
+                {item.bio}
+              </Text>
+            )}
 
             <View style={styles.buttonRow}>
 
@@ -178,7 +232,10 @@ const FreelancerProfile = ({ navigation }) => {
                 style={styles.secondaryBtn}
                 activeOpacity={0.8}
                 onPress={() =>
-                  navigation.navigate("Request")
+                  navigation.navigate("Request", {
+                    architectId: item.id,
+                    architectName: rawName,
+                  })
                 }
               >
                 <Text style={styles.secondaryText}>
@@ -191,47 +248,49 @@ const FreelancerProfile = ({ navigation }) => {
           </View>
         </View>
 
-        {/* ================= SERVICES ================= */}
+        {/* ================= SERVICES (specializations) ================= */}
 
-        <View style={styles.section}>
+        {specialties.length > 0 && (
+          <View style={styles.section}>
 
-          <Text style={styles.sectionTitle}>
-            Architect Services
-          </Text>
+            <Text style={styles.sectionTitle}>
+              Architect Services
+            </Text>
 
-          {services.map((item, index) => (
+            {specialties.map((title, index) => (
 
-            <View
-              key={index}
-              style={styles.card}
-            >
+              <View
+                key={`${title}-${index}`}
+                style={[styles.card, darkMode && { backgroundColor: theme.card }]}
+              >
 
-              <Ionicons
-                name={item.icon}
-                size={28}
-                color="#6D4D35"
-              />
+                <Ionicons
+                  name={SERVICE_ICONS[index % SERVICE_ICONS.length]}
+                  size={28}
+                  color="#6D4D35"
+                />
 
-              <Text style={styles.cardTitle}>
-                {item.title}
-              </Text>
+                <Text style={styles.cardTitle}>
+                  {title}
+                </Text>
 
-              <Text style={styles.cardDesc}>
-                {item.desc}
-              </Text>
+              </View>
 
-            </View>
+            ))}
 
-          ))}
-
-        </View>
+          </View>
+        )}
 
         {/* ================= ABOUT ================= */}
 
-        <View style={styles.aboutSection}>
+        <View style={[styles.aboutSection, darkMode && { backgroundColor: theme.card }]}>
 
           <Image
-            source={require("../../assets/images/pm 2.jpg")}
+            source={
+              item.profile_image_url
+                ? { uri: item.profile_image_url }
+                : require("../../assets/images/pm 2.jpg")
+            }
             style={styles.aboutImage}
           />
 
@@ -240,19 +299,16 @@ const FreelancerProfile = ({ navigation }) => {
           </Text>
 
           <Text style={styles.aboutDesc}>
-            Experienced architect specializing
-            in smart house planning, luxury
-            interiors, and modern home
-            construction design.
+            {item.bio || "This architect has not added a description yet."}
           </Text>
 
           {/* STATS */}
 
           <View style={styles.statsContainer}>
 
-            <View style={styles.statBox}>
+            <View style={[styles.statBox, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Text style={styles.statNumber}>
-                8+
+                {years != null ? years : "-"}
               </Text>
 
               <Text style={styles.statText}>
@@ -260,9 +316,9 @@ const FreelancerProfile = ({ navigation }) => {
               </Text>
             </View>
 
-            <View style={styles.statBox}>
+            <View style={[styles.statBox, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Text style={styles.statNumber}>
-                150+
+                {projectCount}
               </Text>
 
               <Text style={styles.statText}>
@@ -270,9 +326,9 @@ const FreelancerProfile = ({ navigation }) => {
               </Text>
             </View>
 
-            <View style={styles.statBox}>
+            <View style={[styles.statBox, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Text style={styles.statNumber}>
-                4.9
+                {avgRating || "New"}
               </Text>
 
               <Text style={styles.statText}>
@@ -284,43 +340,68 @@ const FreelancerProfile = ({ navigation }) => {
 
         </View>
 
+        {/* ================= PORTFOLIO ================= */}
+
+        {portfolio.length > 0 && (
+          <View style={styles.section}>
+
+            <Text style={styles.sectionTitle}>
+              Portfolio
+            </Text>
+
+            {portfolio.map((project, index) => (
+              <View
+                key={`portfolio-${index}`}
+                style={[styles.card, darkMode && { backgroundColor: theme.card }]}
+              >
+                {!!project.image_url && (
+                  <Image
+                    source={{ uri: project.image_url }}
+                    style={styles.portfolioImage}
+                  />
+                )}
+
+                <Text style={styles.cardTitle}>
+                  {project.title}
+                </Text>
+
+                {!!project.description && (
+                  <Text style={styles.cardDesc}>
+                    {project.description}
+                  </Text>
+                )}
+              </View>
+            ))}
+
+          </View>
+        )}
+
         {/* ================= TOOLS ================= */}
 
-        <View style={styles.toolsSection}>
+        {tools.length > 0 && (
+          <View style={styles.toolsSection}>
 
-          <Text style={styles.sectionTitle}>
-            Architect Tools
-          </Text>
+            <Text style={styles.sectionTitle}>
+              Architect Tools
+            </Text>
 
-          <View style={styles.toolsRow}>
+            <View style={styles.toolsRow}>
 
-            <View style={styles.toolCircle}>
-              <Text style={styles.toolText}>
-                CAD
-              </Text>
-            </View>
+              {tools.map((tool, index) => (
+                <View
+                  key={`${tool}-${index}`}
+                  style={[styles.toolCircle, darkMode && { backgroundColor: theme.card }]}
+                >
+                  <Text style={styles.toolText} numberOfLines={1}>
+                    {tool}
+                  </Text>
+                </View>
+              ))}
 
-            <View style={styles.toolCircle}>
-              <Text style={styles.toolText}>
-                Revit
-              </Text>
-            </View>
-
-            <View style={styles.toolCircle}>
-              <Text style={styles.toolText}>
-                3Ds
-              </Text>
-            </View>
-
-            <View style={styles.toolCircle}>
-              <Text style={styles.toolText}>
-                SU
-              </Text>
             </View>
 
           </View>
-
-        </View>
+        )}
 
       </ScrollView>
 
@@ -337,26 +418,26 @@ const FreelancerProfile = ({ navigation }) => {
 
         <View style={styles.modalOverlay}>
 
-          <View style={styles.projectModal}>
+          <View style={[styles.projectModal, darkMode && { backgroundColor: theme.background }]}>
 
             {/* ================= MODAL HEADER ================= */}
 
             <View style={styles.modalHeader}>
 
-              <View>
+              <View style={{ flex: 1 }}>
 
                 <Text style={styles.modalTitle}>
                   Completed Projects
                 </Text>
 
                 <Text style={styles.modalSubtitle}>
-                  Projects completed by Ar. Daniel Smith
+                  Projects completed by {name}
                 </Text>
 
               </View>
 
               <TouchableOpacity
-                style={styles.closeButton}
+                style={[styles.closeButton, darkMode && { backgroundColor: theme.cardMuted }]}
                 onPress={() => setShowProjects(false)}
               >
                 <Ionicons
@@ -372,7 +453,7 @@ const FreelancerProfile = ({ navigation }) => {
 
             <View style={styles.summaryContainer}>
 
-              <View style={styles.summaryBox}>
+              <View style={[styles.summaryBox, darkMode && { backgroundColor: theme.card }]}>
 
                 <Ionicons
                   name="briefcase-outline"
@@ -381,7 +462,7 @@ const FreelancerProfile = ({ navigation }) => {
                 />
 
                 <Text style={styles.summaryNumber}>
-                  150+
+                  {projectCount}
                 </Text>
 
                 <Text style={styles.summaryText}>
@@ -390,7 +471,7 @@ const FreelancerProfile = ({ navigation }) => {
 
               </View>
 
-              <View style={styles.summaryBox}>
+              <View style={[styles.summaryBox, darkMode && { backgroundColor: theme.card }]}>
 
                 <Ionicons
                   name="star"
@@ -399,7 +480,7 @@ const FreelancerProfile = ({ navigation }) => {
                 />
 
                 <Text style={styles.summaryNumber}>
-                  4.9
+                  {avgRating || "New"}
                 </Text>
 
                 <Text style={styles.summaryText}>
@@ -408,20 +489,20 @@ const FreelancerProfile = ({ navigation }) => {
 
               </View>
 
-              <View style={styles.summaryBox}>
+              <View style={[styles.summaryBox, darkMode && { backgroundColor: theme.card }]}>
 
                 <Ionicons
-                  name="checkmark-circle-outline"
+                  name="chatbubble-ellipses-outline"
                   size={22}
                   color="#6D4D35"
                 />
 
                 <Text style={styles.summaryNumber}>
-                  98%
+                  {reviewCount}
                 </Text>
 
                 <Text style={styles.summaryText}>
-                  Success
+                  Reviews
                 </Text>
 
               </View>
@@ -435,16 +516,22 @@ const FreelancerProfile = ({ navigation }) => {
               contentContainerStyle={styles.projectList}
             >
 
-              {completedProjects.map((project) => (
+              {reviews.length === 0 && (
+                <Text style={styles.emptyProjects}>
+                  No completed projects yet.
+                </Text>
+              )}
+
+              {reviews.map((project) => (
 
                 <View
                   key={project.id}
-                  style={styles.projectCard}
+                  style={[styles.projectCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}
                 >
 
                   {/* PROJECT ICON */}
 
-                  <View style={styles.projectIcon}>
+                  <View style={[styles.projectIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
 
                     <Ionicons
                       name="home-outline"
@@ -459,30 +546,36 @@ const FreelancerProfile = ({ navigation }) => {
                   <View style={styles.projectInfo}>
 
                     <Text style={styles.projectName}>
-                      {project.name}
+                      {project.project_name}
                     </Text>
 
-                    <Text style={styles.projectType}>
-                      {project.type}
-                    </Text>
-
-                    <View style={styles.locationRow}>
-
-                      <Ionicons
-                        name="location-outline"
-                        size={13}
-                        color="#888"
-                      />
-
-                      <Text style={styles.locationText}>
-                        {project.location}
+                    {!!project.project_type && (
+                      <Text style={styles.projectType}>
+                        {project.project_type}
                       </Text>
+                    )}
 
-                    </View>
+                    {!!project.location && (
+                      <View style={styles.locationRow}>
 
-                    <Text style={styles.projectDate}>
-                      Completed: {project.date}
-                    </Text>
+                        <Ionicons
+                          name="location-outline"
+                          size={13}
+                          color="#888"
+                        />
+
+                        <Text style={styles.locationText}>
+                          {project.location}
+                        </Text>
+
+                      </View>
+                    )}
+
+                    {!!formatDate(project.completed_at) && (
+                      <Text style={styles.projectDate}>
+                        Completed: {formatDate(project.completed_at)}
+                      </Text>
+                    )}
 
                     {/* RATING */}
 
@@ -495,7 +588,7 @@ const FreelancerProfile = ({ navigation }) => {
                       />
 
                       <Text style={styles.ratingNumber}>
-                        {project.rating}
+                        {Number(project.rating).toFixed(1)}
                       </Text>
 
                       <Text style={styles.ratingText}>
@@ -506,19 +599,21 @@ const FreelancerProfile = ({ navigation }) => {
 
                     {/* REVIEW */}
 
-                    <View style={styles.reviewBox}>
+                    {!!project.review && (
+                      <View style={[styles.reviewBox, darkMode && { backgroundColor: theme.cardMuted }]}>
 
-                      <Ionicons
-                        name="chatbubble-outline"
-                        size={14}
-                        color="#777"
-                      />
+                        <Ionicons
+                          name="chatbubble-outline"
+                          size={14}
+                          color="#777"
+                        />
 
-                      <Text style={styles.reviewText}>
-                        {project.review}
-                      </Text>
+                        <Text style={styles.reviewText}>
+                          {project.review}
+                        </Text>
 
-                    </View>
+                      </View>
+                    )}
 
                   </View>
 
@@ -559,6 +654,20 @@ const styles = StyleSheet.create({
   mainContainer: {
     flex: 1,
     backgroundColor: "#F8F5F2",
+  },
+
+  center: {
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 30,
+  },
+
+  unavailableText: {
+    color: "#888",
+    textAlign: "center",
+    marginTop: 12,
+    marginBottom: 20,
+    fontSize: 14,
   },
 
   container: {
@@ -608,7 +717,7 @@ const styles = StyleSheet.create({
   heading: {
     fontSize: 25,
     fontWeight: "800",
-    color: "#613b3b",
+    color: "#FFFFFF",
     marginTop: 4,
   },
 
@@ -687,6 +796,13 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
 
+  portfolioImage: {
+    width: "100%",
+    height: 170,
+    borderRadius: 14,
+    backgroundColor: "#E7E5E5",
+  },
+
   aboutSection: {
     backgroundColor: "#fff",
     margin: 12,
@@ -748,7 +864,8 @@ const styles = StyleSheet.create({
 
   toolsRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 12,
   },
 
   toolCircle: {
@@ -759,11 +876,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     elevation: 4,
+    paddingHorizontal: 4,
   },
 
   toolText: {
     fontWeight: "bold",
     color: "#6D4D35",
+    fontSize: 12,
   },
 
   /* ================================================= */
@@ -848,6 +967,13 @@ const styles = StyleSheet.create({
 
   projectList: {
     paddingBottom: 10,
+  },
+
+  emptyProjects: {
+    textAlign: "center",
+    color: "#888",
+    marginTop: 30,
+    fontSize: 14,
   },
 
   projectCard: {
@@ -947,6 +1073,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     marginTop: 8,
+    paddingHorizontal: 30,
   },
 
   bottomCloseText: {

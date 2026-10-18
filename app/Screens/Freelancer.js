@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,1239 +9,1256 @@ import {
   Image,
   StatusBar,
   Modal,
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSelector, useDispatch } from 'react-redux';
+import { useNavigation } from '@react-navigation/native';
+import { supabase } from '@/Supabase';
+//import { setProfileCompleted } from '../../redux/Slices/HomeDataSlice';
 
-const Freelancer = ({ navigation }) => {
+/* =========================================================
+   SUPABASE TABLES (expected schema)
+   ---------------------------------------------------------
+   architect_profile : id (uuid), profile_completed (bool),
+                       city (text), country (text), avatar_url (text)
 
-  // =====================================================
-  // PROJECT REQUESTS
-  // =====================================================
+   project_requests  : id, title, client_name, location,
+                       budget (numeric, PKR), icon (text),
+                       project_type, plot_size, floors,
+                       bedrooms, bathrooms, deadline,
+                       description, requirements,
+                       status ('pending' | 'accepted' | 'completed'),
+                       architect_id (uuid, null jab tak accept na ho),
+                       created_at (timestamptz default now())
 
-  const requests = [
-    {
-      id: '1',
-      title: '5 Marla House',
-      clientName: 'Ali Raza',
-      location: 'Lahore',
-      budget: 'PKR 2.5 Lakh',
-      time: '10m ago',
-      icon: 'home-outline',
+   rejected_requests : id, request_id, architect_id, created_at
 
-      projectType: 'Residential House',
-      plotSize: '5 Marla',
-      floors: '2 Floors',
-      bedrooms: '4 Bedrooms',
-      bathrooms: '5 Bathrooms',
-      deadline: '25 Days',
+   earnings          : id, architect_id, amount (numeric),
+                       created_at
 
-      description:
-        'Client requires a modern 5 Marla double-storey house design with proper ventilation, parking space, living room, kitchen and modern exterior elevation.',
+   notifications     : id, user_id, is_read (bool), created_at
 
-      requirements:
-        'Modern architecture, open kitchen, car porch, drawing room, attached bathrooms and rooftop sitting area.',
-    },
+   Realtime: project_requests table par Realtime ON karein.
+   ========================================================= */
 
-    {
-      id: '2',
-      title: 'Interior Design',
-      clientName: 'Sarah Ahmed',
-      location: 'DHA, Karachi',
-      budget: 'PKR 1.2 Lakh',
-      time: '30m ago',
-      icon: 'business-outline',
+// =========================================================
+// HELPERS
+// =========================================================
 
-      projectType: 'Interior Design',
-      plotSize: '10 Marla House',
-      floors: 'Ground Floor',
-      bedrooms: '3 Rooms',
-      bathrooms: '3 Bathrooms',
-      deadline: '15 Days',
+const getGreeting = () => {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good Morning';
+  if (hour < 17) return 'Good Afternoon';
+  if (hour < 21) return 'Good Evening';
+  return 'Good Night';
+};
 
-      description:
-        'Client wants complete interior designing for living room, bedrooms and kitchen with a modern and elegant theme.',
+const timeAgo = (dateString) => {
+  if (!dateString) return '';
+  const diff = Math.floor((Date.now() - new Date(dateString).getTime()) / 1000);
+  if (diff < 60) return 'Just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
+  return new Date(dateString).toLocaleDateString();
+};
 
-      requirements:
-        'Modern furniture placement, ceiling design, wall colors, lighting arrangement and space optimization.',
-    },
+const formatPKR = (amount) => {
+  const n = Number(amount) || 0;
+  return `PKR ${n.toLocaleString('en-PK')}`;
+};
 
-    {
-      id: '3',
-      title: 'Modern Villa',
-      clientName: 'Usman Khan',
-      location: 'Islamabad',
-      budget: 'PKR 4.5 Lakh',
-      time: '1h ago',
-      icon: 'home-outline',
+const formatBudget = (amount) => {
+  const n = Number(amount) || 0;
+  if (n >= 100000) {
+    const lakh = n / 100000;
+    return `PKR ${Number.isInteger(lakh) ? lakh : lakh.toFixed(1)} Lakh`;
+  }
+  return `PKR ${n.toLocaleString('en-PK')}`;
+};
 
-      projectType: 'Luxury Villa',
-      plotSize: '1 Kanal',
-      floors: '2 Floors',
-      bedrooms: '6 Bedrooms',
-      bathrooms: '7 Bathrooms',
-      deadline: '40 Days',
+// =========================================================
+// CLIENT NAME CONFIG  (apni table ke hisaab se badal lein)
+// project_requests.client_id  ->  CLIENT_TABLE.id
+// =========================================================
+const CLIENT_TABLE = 'client_profile';
+const CLIENT_NAME_COLUMN = 'full_name';
+const REQUEST_CLIENT_FK = 'client_id';
 
-      description:
-        'Client requires a premium modern villa design including exterior elevation, floor planning and landscape concept.',
+// =========================================================
+// NOTIFICATION CONFIG  (apni table ke hisaab se badal lein)
+// Recent Requests = client ki taraf se aayi hui notifications
+// =========================================================
+const NOTIF_TABLE = 'notifications';
+const NOTIF_USER_COL = 'user_id'; // jis architect ko notification gayi
+const NOTIF_TYPE_COL = 'type'; // notification ki type
+const NOTIF_REQUEST_TYPE = 'project_request'; // client request wali type
+const NOTIF_REQUEST_ID_COL = 'request_id'; // project_requests.id
 
-      requirements:
-        'Luxury elevation, swimming pool, lawn, large parking area, servant room, open terrace and modern interior concept.',
-    },
+// DB row -> UI object
+const mapRequest = (row, clientMap = {}) => ({
+  id: String(row.id),
+  notificationId: row._notificationId,
+  isRead: row._isRead,
+  // project type hi project ka title hai
+  title: row.project_type || row.title || 'Untitled Project',
+  clientName:
+    clientMap[String(row[REQUEST_CLIENT_FK])] || row.client_name || 'Client',
+  location: row.location || '-',
+  budget: formatBudget(row.budget),
+  time: timeAgo(row._notifCreatedAt || row.created_at),
+  icon: row.icon || 'home-outline',
+  projectType: row.project_type || '-',
+  plotSize: row.plot_size || '-',
+  floors: row.floors || '-',
+  bedrooms: row.bedrooms || 'N/A',
+  bathrooms: row.bathrooms || 'N/A',
+  deadline: row.deadline || '-',
+  description: row.description || 'No description provided.',
+  requirements: row.requirements || 'No requirements provided.',
+});
 
-    {
-      id: '4',
-      title: 'Commercial Plaza',
-      clientName: 'Hamza Shah',
-      location: 'Faisalabad',
-      budget: 'PKR 6 Lakh',
-      time: '2h ago',
-      icon: 'business-outline',
-
-      projectType: 'Commercial',
-      plotSize: '2 Kanal',
-      floors: '4 Floors',
-      bedrooms: 'N/A',
-      bathrooms: 'Multiple',
-      deadline: '60 Days',
-
-      description:
-        'Client needs architectural planning for a commercial plaza including shops, offices, parking and modern front elevation.',
-
-      requirements:
-        'Basement parking, shops, office spaces, elevators, emergency exits and modern commercial elevation.',
-    },
-
-    {
-      id: '5',
-      title: 'Landscape Design',
-      clientName: 'Ayesha Malik',
-      location: 'Rawalpindi',
-      budget: 'PKR 90,000',
-      time: '3h ago',
-      icon: 'leaf-outline',
-
-      projectType: 'Landscape Design',
-      plotSize: '1 Kanal',
-      floors: 'Outdoor',
-      bedrooms: 'N/A',
-      bathrooms: 'N/A',
-      deadline: '12 Days',
-
-      description:
-        'Client requires landscape planning for the front and backyard area of a residential property.',
-
-      requirements:
-        'Green lawn, sitting area, pathway, plants, outdoor lights, water feature and modern landscape theme.',
-    },
-  ];
+const Freelancer = () => {
+  const navigation = useNavigation();
+  const dispatch = useDispatch();
 
   // =====================================================
-  // STATES
+  // REDUX USER DATA (from "home" slice)
   // =====================================================
+  const homeData = useSelector((state) => state.home);
+  const userId = homeData?.user?.id; // Supabase auth user id
+  const role = homeData?.role; // 'client' or 'architect'
 
+  const [checkingProfile, setCheckingProfile] = useState(true);
+  const [showCompletePopup, setShowCompletePopup] = useState(false);
+
+  // =====================================================
+  // DYNAMIC DASHBOARD STATE
+  // =====================================================
+  const [requests, setRequests] = useState([]);
+  const [loadingData, setLoadingData] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  const [profileInfo, setProfileInfo] = useState({
+    display_name: '',
+    city: '',
+    country: '',
+    avatar_url: '',
+  });
+  const [earnings, setEarnings] = useState({
+    thisMonth: 0,
+    lastMonth: 0,
+  });
+  const [stats, setStats] = useState({ ongoing: 0, completed: 0 });
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  // =====================================================
+  // CHECK IF ARCHITECT PROFILE IS COMPLETE
+  // =====================================================
+  useEffect(() => {
+    let popupTimer;
+
+    const checkProfile = async () => {
+      if (role !== 'architect' || !userId) {
+        setCheckingProfile(false);
+        return;
+      }
+
+      try {
+        const { data, error } = await supabase
+          .from('architect_profile')
+          .select('profile_completed')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (error) {
+          console.log('Profile check error:', error.message);
+          setCheckingProfile(false);
+          return;
+        }
+
+        const isComplete = data !== null && data.profile_completed === true;
+
+        if (typeof setProfileCompleted === 'function') {
+          dispatch(setProfileCompleted(isComplete));
+        }
+
+        if (!isComplete) {
+          popupTimer = setTimeout(() => {
+            setShowCompletePopup(true);
+          }, 1000);
+        } else {
+          setShowCompletePopup(false);
+        }
+
+        setCheckingProfile(false);
+      } catch (err) {
+        console.log('Unexpected error while checking profile:', err);
+        setCheckingProfile(false);
+      }
+    };
+
+    checkProfile();
+
+    return () => {
+      if (popupTimer) clearTimeout(popupTimer);
+    };
+  }, [userId, role]);
+
+  // =====================================================
+  // FETCH ALL DASHBOARD DATA
+  // =====================================================
+  const fetchDashboard = useCallback(async () => {
+    if (!userId || role !== 'architect') {
+      setLoadingData(false);
+      return;
+    }
+
+    try {
+      setLoadError(null);
+
+      const now = new Date();
+      const startThisMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const startLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
+
+      const [
+        reqRes,
+        rejRes,
+        profRes,
+        publicProfRes,
+        accountProfRes,
+        earnRes,
+        ongoingRes,
+        completedRes,
+        notifRes,
+      ] = await Promise.all([
+        // client ki taraf se is architect ko aayi hui request notifications
+        supabase
+          .from(NOTIF_TABLE)
+          .select('*')
+          .eq(NOTIF_USER_COL, userId)
+          .eq(NOTIF_TYPE_COL, NOTIF_REQUEST_TYPE)
+          .order('created_at', { ascending: false }),
+
+        // jo requests is architect ne reject ki hain
+        supabase.from('rejected_requests').select('request_id').eq('architect_id', userId),
+
+        // profile (city / avatar)
+        supabase
+          .from('architect_profile')
+          .select('profile_image_url')
+          .eq('id', userId)
+          .maybeSingle(),
+
+        // Profile editor ka latest city aur photo
+        supabase
+          .from('public_profile')
+          .select('display_name, city, profile_image_url')
+          .eq('id', userId)
+          .maybeSingle(),
+
+        // Signup ka asli naam users table mein save hota hai
+        supabase
+          .from('users')
+          .select('full_name, surname')
+          .eq('id', userId)
+          .maybeSingle(),
+
+        // pichle 2 mahine ki earnings
+        supabase
+          .from('earnings')
+          .select('amount, created_at')
+          .eq('architect_id', userId)
+          .gte('created_at', startLastMonth),
+
+        // ongoing projects count
+        supabase
+          .from('project_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('architect_id', userId)
+          .eq('status', 'accepted'),
+
+        // completed projects count
+        supabase
+          .from('project_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('architect_id', userId)
+          .eq('status', 'completed'),
+
+        // unread notifications count
+        supabase
+          .from('notifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .eq('is_read', false),
+      ]);
+
+      // Profile editor ki city / photo aur signup ka account name
+      const accountName = [accountProfRes.data?.full_name, accountProfRes.data?.surname]
+        .filter(Boolean)
+        .join(' ');
+      const metadata = homeData?.user?.user_metadata || {};
+      const metadataName = [metadata.full_name, metadata.surname].filter(Boolean).join(' ');
+      setProfileInfo({
+        display_name:
+          publicProfRes.data?.display_name ||
+          accountName ||
+          metadataName ||
+          homeData?.name ||
+          '',
+        city: publicProfRes.data?.city || '',
+        country: '',
+        avatar_url:
+          publicProfRes.data?.profile_image_url ||
+          profRes.data?.profile_image_url ||
+          '',
+      });
+
+      if (reqRes.error) throw reqRes.error;
+
+      // Requests (rejected wali nikaal kar)
+      const rejectedIds = new Set((rejRes.data || []).map((r) => String(r.request_id)));
+      const notifRows = (reqRes.data || []).filter(
+        (n) => n[NOTIF_REQUEST_ID_COL] && !rejectedIds.has(String(n[NOTIF_REQUEST_ID_COL]))
+      );
+
+      // in notifications ki request details (project_requests se)
+      const requestIds = [...new Set(notifRows.map((n) => n[NOTIF_REQUEST_ID_COL]))];
+      const requestMap = {};
+      if (requestIds.length > 0) {
+        const { data: reqRows, error: reqRowsError } = await supabase
+          .from('project_requests')
+          .select('*')
+          .in('id', requestIds);
+
+        if (reqRowsError) throw reqRowsError;
+        (reqRows || []).forEach((r) => {
+          requestMap[String(r.id)] = r;
+        });
+      }
+
+      // notification + request ko jorna (sirf wahi jo abhi pending hain)
+      const visibleRows = notifRows
+        .map((n) => {
+          const r = requestMap[String(n[NOTIF_REQUEST_ID_COL])];
+          if (!r || r.status !== 'pending') return null;
+          return {
+            ...r,
+            _notificationId: n.id,
+            _notifCreatedAt: n.created_at,
+            _isRead: n.is_read === true,
+          };
+        })
+        .filter(Boolean);
+
+      // Clients ke naam (client table se)
+      const clientIds = [
+        ...new Set(visibleRows.map((r) => r[REQUEST_CLIENT_FK]).filter(Boolean)),
+      ];
+      const clientMap = {};
+      if (clientIds.length > 0) {
+        const { data: clients, error: clientError } = await supabase
+          .from(CLIENT_TABLE)
+          .select(`id, ${CLIENT_NAME_COLUMN}`)
+          .in('id', clientIds);
+
+        if (clientError) {
+          console.log('Client names fetch error:', clientError.message);
+        } else {
+          (clients || []).forEach((c) => {
+            clientMap[String(c.id)] = c[CLIENT_NAME_COLUMN];
+          });
+        }
+      }
+
+      setRequests(visibleRows.map((row) => mapRequest(row, clientMap)));
+
+      // Earnings (this month vs last month)
+      let thisMonth = 0;
+      let lastMonth = 0;
+      (earnRes.data || []).forEach((e) => {
+        const amt = Number(e.amount) || 0;
+        if (e.created_at >= startThisMonth) thisMonth += amt;
+        else lastMonth += amt;
+      });
+      setEarnings({ thisMonth, lastMonth });
+
+      // Stats
+      setStats({
+        ongoing: ongoingRes.count || 0,
+        completed: completedRes.count || 0,
+      });
+
+      // Notifications
+      setUnreadCount(notifRes.count || 0);
+    } catch (err) {
+      console.log('Dashboard fetch error:', err?.message || err);
+      setLoadError('Data load nahi ho saka. Neeche kheench kar dobara try karein.');
+    } finally {
+      setLoadingData(false);
+      setRefreshing(false);
+    }
+  }, [userId, role]);
+
+  // pehli dafa load
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
+
+  // =====================================================
+  // REALTIME: naya request aate hi list update
+  // =====================================================
+  useEffect(() => {
+    if (!userId || role !== 'architect') return;
+
+    const channel = supabase
+      .channel(`architect-dashboard-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_requests' },
+        () => fetchDashboard()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        () => fetchDashboard()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [userId, role, fetchDashboard]);
+
+  // Screen par wapas aane par refresh (e.g. CompleteProfile ke baad)
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      fetchDashboard();
+    });
+    return unsubscribe;
+  }, [navigation, fetchDashboard]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    fetchDashboard();
+  };
+
+  // =====================================================
+  // ACCEPT / REJECT
+  // =====================================================
+  const handleAccept = async () => {
+    if (!selectedRequest || !userId) return;
+
+    try {
+      setActionLoading(true);
+
+      // sirf tab accept ho jab abhi bhi pending ho (koi aur pehle na le gaya ho)
+      const { data, error } = await supabase
+        .from('project_requests')
+        .update({ status: 'accepted', architect_id: userId })
+        .eq('id', selectedRequest.id)
+        .eq('status', 'pending')
+        .select('id');
+
+      if (error) throw error;
+
+      if (!data || data.length === 0) {
+        Alert.alert('Not available', 'Ye request ab available nahi hai.');
+      } else {
+        Alert.alert('Accepted', 'Request accept ho gayi hai.');
+      }
+
+      setDetailModalVisible(false);
+      fetchDashboard();
+    } catch (err) {
+      console.log('Accept error:', err?.message || err);
+      Alert.alert('Error', 'Request accept nahi ho saki. Dobara try karein.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!selectedRequest || !userId) return;
+
+    try {
+      setActionLoading(true);
+
+      const { error } = await supabase.from('rejected_requests').insert({
+        request_id: selectedRequest.id,
+        architect_id: userId,
+      });
+
+      if (error) throw error;
+
+      // foran list se hata do
+      setRequests((prev) => prev.filter((r) => r.id !== selectedRequest.id));
+      setDetailModalVisible(false);
+    } catch (err) {
+      console.log('Reject error:', err?.message || err);
+      Alert.alert('Error', 'Request reject nahi ho saki. Dobara try karein.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // =====================================================
+  // UI STATES
+  // =====================================================
   const [showAllRequests, setShowAllRequests] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [detailModalVisible, setDetailModalVisible] = useState(false);
 
-  // =====================================================
-  // VISIBLE REQUESTS
-  // =====================================================
+  const visibleRequests = showAllRequests ? requests : requests.slice(0, 3);
 
-  const visibleRequests = showAllRequests
-    ? requests
-    : requests.slice(0, 3);
-
-  // =====================================================
-  // OPEN REQUEST DETAILS
-  // =====================================================
-
-  const openRequestDetails = (item) => {
+  const openRequestDetails = async (item) => {
     setSelectedRequest(item);
     setDetailModalVisible(true);
+
+    // notification ko read mark karo
+    if (item.notificationId && !item.isRead) {
+      setRequests((prev) =>
+        prev.map((r) => (r.id === item.id ? { ...r, isRead: true } : r))
+      );
+      setUnreadCount((c) => Math.max(0, c - 1));
+
+      const { error } = await supabase
+        .from(NOTIF_TABLE)
+        .update({ is_read: true })
+        .eq('id', item.notificationId);
+
+      if (error) console.log('Mark read error:', error.message);
+    }
   };
+
+  // earnings growth
+  const growth =
+    earnings.lastMonth > 0
+      ? ((earnings.thisMonth - earnings.lastMonth) / earnings.lastMonth) * 100
+      : null;
+  const growthPositive = growth === null || growth >= 0;
+
+  const locationLabel =
+    [profileInfo.city, profileInfo.country].filter(Boolean).join(', ') || 'Location not set';
+
+  // =====================================================
+  // LOADER WHILE CHECKING PROFILE
+  // =====================================================
+  if (checkingProfile) {
+    return (
+      <SafeAreaView style={[styles.safeArea, styles.loaderContainer]}>
+        <ActivityIndicator size="large" color="#6D4D35" />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
-
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor="#3E2723"
-      />
+      <StatusBar barStyle="light-content" backgroundColor="#3E2723" />
 
       <ScrollView
         style={styles.container}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.contentContainer}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#6D4D35"
+            colors={['#6D4D35']}
+          />
+        }
       >
-
-        {/* =================================================
-                            HEADER
-        ================================================= */}
-
+        {/* HEADER */}
         <View style={styles.header}>
-
-          <View style={styles.headerLeft}>
-
-            <Text style={styles.welcomeText}>
-              Good Morning
-            </Text>
-
-            <Text style={styles.userName}>
-              Mr. Ahmed Khan
-            </Text>
-
-            <View style={styles.locationRow}>
-
-              <Ionicons
-                name="location-outline"
-                size={14}
-                color="#D7C9C3"
+          <View style={styles.headerTopRow}>
+            <View style={styles.brand}>
+              <Image
+                source={require('../../assets/images/logo.png')}
+                style={styles.headerLogo}
+                resizeMode="contain"
               />
-
-              <Text style={styles.locationText}>
-                Lahore, Pakistan
-              </Text>
-
+              <Text style={styles.brandName}>ameenArt</Text>
             </View>
 
-          </View>
-
-          <View style={styles.headerRight}>
-
-            {/* NOTIFICATION */}
-
+            <View style={styles.headerRight}>
             <TouchableOpacity
               style={styles.notificationButton}
               activeOpacity={0.7}
-              onPress={() =>
-                navigation.navigate('Notifications')
-              }
+              onPress={() => navigation.navigate('Notifications')}
             >
-
-              <Ionicons
-                name="notifications-outline"
-                size={22}
-                color="#FFFFFF"
-              />
-
-              <View style={styles.notificationBadge}>
-
-                <Text style={styles.badgeText}>
-                  3
-                </Text>
-
-              </View>
-
+              <Ionicons name="notifications-outline" size={22} color="#6D4D35" />
+              {unreadCount > 0 && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.badgeText}>
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </Text>
+                </View>
+              )}
             </TouchableOpacity>
 
-            {/* PROFILE */}
-
-            <TouchableOpacity
-              style={styles.profileButton}
-              activeOpacity={0.7}
-            >
-
+            <TouchableOpacity style={styles.profileButton} activeOpacity={0.7}>
               <Image
                 source={{
-                  uri: 'https://i.pravatar.cc/150?img=12',
+                  uri:
+                    profileInfo.avatar_url ||
+                    homeData?.avatar_url ||
+                    'https://i.pravatar.cc/150?img=12',
                 }}
                 style={styles.profileImage}
               />
-
             </TouchableOpacity>
-
+            </View>
           </View>
 
+          <View style={styles.headerInfo}>
+            <Text style={styles.welcomeText}>{getGreeting()}</Text>
+            <Text style={styles.userName} numberOfLines={1} adjustsFontSizeToFit>
+              {profileInfo.display_name || homeData?.name || 'Architect'}
+            </Text>
+            {!!(profileInfo.display_name || homeData?.name) && (
+              <Text style={styles.userRole}>Architect</Text>
+            )}
+            <View style={styles.locationRow}>
+              <Ionicons name="location-outline" size={14} color="#D7C9C3" />
+              <Text style={styles.locationText}>{locationLabel}</Text>
+            </View>
+          </View>
         </View>
 
-        {/* =================================================
-                        EARNING CARD
-        ================================================= */}
-
+        {/* EARNING CARD */}
         <View style={styles.earningCard}>
-
           <View>
-
-            <Text style={styles.earningTitle}>
-              Earnings This Month
-            </Text>
-
-            <Text style={styles.earningAmount}>
-              PKR 125,000
-            </Text>
-
+            <Text style={styles.earningTitle}>Earnings This Month</Text>
+            <Text style={styles.earningAmount}>{formatPKR(earnings.thisMonth)}</Text>
             <View style={styles.growthRow}>
-
-              <Ionicons
-                name="trending-up"
-                size={14}
-                color="#438A5E"
-              />
-
-              <Text style={styles.growthText}>
-                12% from last month
-              </Text>
-
+              {growth === null ? (
+                <Text style={[styles.growthText, { color: '#867772', marginLeft: 0 }]}>
+                  No data from last month
+                </Text>
+              ) : (
+                <>
+                  <Ionicons
+                    name={growthPositive ? 'trending-up' : 'trending-down'}
+                    size={14}
+                    color={growthPositive ? '#438A5E' : '#C0392B'}
+                  />
+                  <Text
+                    style={[
+                      styles.growthText,
+                      { color: growthPositive ? '#438A5E' : '#C0392B' },
+                    ]}
+                  >
+                    {Math.abs(growth).toFixed(0)}% {growthPositive ? 'up' : 'down'} from last
+                    month
+                  </Text>
+                </>
+              )}
             </View>
-
           </View>
-
-          {/* VIEW DETAILS */}
 
           <TouchableOpacity
             style={styles.detailsButton}
             activeOpacity={0.7}
-            onPress={() =>
-              navigation.navigate('Earning')
-            }
+            onPress={() => navigation.navigate('Earning')}
           >
-
-            <Text style={styles.detailsText}>
-              View Details
-            </Text>
-
-            <Ionicons
-              name="chevron-forward"
-              size={14}
-              color="#6D4D35"
-            />
-
+            <Text style={styles.detailsText}>View Details</Text>
+            <Ionicons name="chevron-forward" size={14} color="#6D4D35" />
           </TouchableOpacity>
-
         </View>
 
-        {/* =================================================
-                            STATS
-        ================================================= */}
-
+        {/* STATS */}
         <View style={styles.statsContainer}>
-
-          {/* REQUESTS */}
-
           <View style={styles.statBox}>
-
             <View style={styles.statIconCircle}>
-
-              <Ionicons
-                name="mail-unread-outline"
-                size={18}
-                color="#6D4D35"
-              />
-
+              <Ionicons name="mail-unread-outline" size={18} color="#6D4D35" />
             </View>
-
-            <Text style={styles.statNumber}>
-              {requests.length}
-            </Text>
-
-            <Text style={styles.statTitle}>
-              Requests
-            </Text>
-
+            <Text style={styles.statNumber}>{requests.length}</Text>
+            <Text style={styles.statTitle}>Requests</Text>
           </View>
 
           <View style={styles.statDivider} />
 
-          {/* ONGOING */}
-
           <View style={styles.statBox}>
-
             <View style={styles.statIconCircle}>
-
-              <Ionicons
-                name="time-outline"
-                size={18}
-                color="#6D4D35"
-              />
-
+              <Ionicons name="time-outline" size={18} color="#6D4D35" />
             </View>
-
-            <Text style={styles.statNumber}>
-              5
-            </Text>
-
-            <Text style={styles.statTitle}>
-              Ongoing
-            </Text>
-
+            <Text style={styles.statNumber}>{stats.ongoing}</Text>
+            <Text style={styles.statTitle}>Ongoing</Text>
           </View>
 
           <View style={styles.statDivider} />
 
-          {/* COMPLETED */}
-
           <View style={styles.statBox}>
-
             <View style={styles.statIconCircle}>
-
-              <Ionicons
-                name="checkmark-done-outline"
-                size={18}
-                color="#6D4D35"
-              />
-
+              <Ionicons name="checkmark-done-outline" size={18} color="#6D4D35" />
             </View>
-
-            <Text style={styles.statNumber}>
-              8
-            </Text>
-
-            <Text style={styles.statTitle}>
-              Completed
-            </Text>
-
+            <Text style={styles.statNumber}>{stats.completed}</Text>
+            <Text style={styles.statTitle}>Completed</Text>
           </View>
-
         </View>
 
-        {/* =================================================
-                        REQUEST SECTION
-        ================================================= */}
-
+        {/* REQUEST SECTION */}
         <View style={styles.sectionHeader}>
-
           <View>
-
             <Text style={styles.sectionTitle}>
-              {showAllRequests
-                ? 'All Requests'
-                : 'Recent Requests'}
+              {showAllRequests ? 'All Requests' : 'Recent Requests'}
             </Text>
-
             <Text style={styles.sectionSubtitle}>
               Latest project requests from clients
             </Text>
-
           </View>
 
-          {/* SEE ALL */}
-
           {requests.length > 3 && (
-
             <TouchableOpacity
               activeOpacity={0.7}
-              onPress={() =>
-                setShowAllRequests(!showAllRequests)
-              }
+              onPress={() => setShowAllRequests(!showAllRequests)}
             >
-
               <Text style={styles.seeAll}>
-                {showAllRequests
-                  ? 'Show Less'
-                  : 'See All'}
+                {showAllRequests ? 'Show Less' : 'See All'}
               </Text>
-
             </TouchableOpacity>
-
           )}
-
         </View>
 
-        {/* =================================================
-                        REQUEST LIST
-        ================================================= */}
-
-        {requests.length > 0 ? (
-
+        {/* REQUEST LIST */}
+        {loadingData ? (
+          <View style={styles.emptyContainer}>
+            <ActivityIndicator size="small" color="#6D4D35" />
+            <Text style={[styles.emptyText, { marginTop: 10 }]}>Loading requests...</Text>
+          </View>
+        ) : loadError ? (
+          <View style={styles.emptyContainer}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="cloud-offline-outline" size={33} color="#6D4D35" />
+            </View>
+            <Text style={styles.emptyTitle}>Something went wrong</Text>
+            <Text style={styles.emptyText}>{loadError}</Text>
+          </View>
+        ) : requests.length > 0 ? (
           visibleRequests.map((item) => (
-
             <TouchableOpacity
               key={item.id}
               style={styles.requestCard}
               activeOpacity={0.7}
-              onPress={() =>
-                openRequestDetails(item)
-              }
+              onPress={() => openRequestDetails(item)}
             >
-
-              {/* PROJECT ICON */}
-
               <View style={styles.projectIcon}>
-
-                <Ionicons
-                  name={item.icon}
-                  size={24}
-                  color="#6D4D35"
-                />
-
+                <Ionicons name={item.icon} size={24} color="#6D4D35" />
               </View>
-
-              {/* REQUEST INFO */}
 
               <View style={styles.requestInfo}>
-
-                <Text style={styles.projectTitle}>
-                  {item.title}
-                </Text>
-
-                <Text style={styles.requestClient}>
-                  {item.clientName}
-                </Text>
+                <Text style={styles.projectTitle}>{item.title}</Text>
+                <Text style={styles.requestClient}>{item.clientName}</Text>
 
                 <View style={styles.smallInfoRow}>
-
-                  <Ionicons
-                    name="location-outline"
-                    size={12}
-                    color="#8E817C"
-                  />
-
-                  <Text style={styles.clientName}>
-                    {item.location}
-                  </Text>
-
+                  <Ionicons name="location-outline" size={12} color="#8E817C" />
+                  <Text style={styles.clientName}>{item.location}</Text>
                 </View>
 
-                <Text style={styles.budget}>
-                  {item.budget}
-                </Text>
-
+                <Text style={styles.budget}>{item.budget}</Text>
               </View>
-
-              {/* RIGHT SIDE */}
 
               <View style={styles.requestRight}>
-
-                <Text style={styles.timeText}>
-                  {item.time}
-                </Text>
-
-                <View style={styles.arrowCircle}>
-
-                  <Ionicons
-                    name="chevron-forward"
-                    size={17}
-                    color="#6D4D35"
-                  />
-
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  {!item.isRead && <View style={styles.unreadDot} />}
+                  <Text style={styles.timeText}>{item.time}</Text>
                 </View>
-
+                <View style={styles.arrowCircle}>
+                  <Ionicons name="chevron-forward" size={17} color="#6D4D35" />
+                </View>
               </View>
-
             </TouchableOpacity>
-
           ))
-
         ) : (
-
-          // =================================================
-          // NO REQUESTS
-          // =================================================
-
           <View style={styles.emptyContainer}>
-
             <View style={styles.emptyIcon}>
-
-              <Ionicons
-                name="file-tray-outline"
-                size={33}
-                color="#6D4D35"
-              />
-
+              <Ionicons name="file-tray-outline" size={33} color="#6D4D35" />
             </View>
-
-            <Text style={styles.emptyTitle}>
-              No Requests Available
-            </Text>
-
+            <Text style={styles.emptyTitle}>No Requests Available</Text>
             <Text style={styles.emptyText}>
-              New project requests will appear here
-              when clients send them.
+              New project requests will appear here when clients send them.
             </Text>
-
           </View>
-
         )}
-
       </ScrollView>
 
-      {/* =====================================================
-                      REQUEST DETAIL MODAL
-      ===================================================== */}
-
+      {/* REQUEST DETAIL MODAL */}
       <Modal
         visible={detailModalVisible}
         transparent={true}
         animationType="fade"
-        onRequestClose={() =>
-          setDetailModalVisible(false)
-        }
+        onRequestClose={() => setDetailModalVisible(false)}
       >
-
         <View style={styles.modalOverlay}>
-
           <View style={styles.modalContainer}>
-
-            {/* MODAL HEADER */}
-
             <View style={styles.modalHeader}>
-
               <View style={styles.modalHeaderText}>
-
-                <Text style={styles.modalSmallTitle}>
-                  PROJECT REQUEST
-                </Text>
-
-                <Text style={styles.modalTitle}>
-                  {selectedRequest?.title}
-                </Text>
-
+                <Text style={styles.modalSmallTitle}>PROJECT REQUEST</Text>
+                <Text style={styles.modalTitle}>{selectedRequest?.title}</Text>
               </View>
 
               <TouchableOpacity
                 style={styles.closeButton}
                 activeOpacity={0.7}
-                onPress={() =>
-                  setDetailModalVisible(false)
-                }
+                onPress={() => setDetailModalVisible(false)}
               >
-
-                <Ionicons
-                  name="close"
-                  size={21}
-                  color="#6D4D35"
-                />
-
+                <Ionicons name="close" size={21} color="#6D4D35" />
               </TouchableOpacity>
-
             </View>
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-            >
-
-              {/* =================================================
-                              CLIENT
-              ================================================= */}
-
+            <ScrollView showsVerticalScrollIndicator={false}>
               <View style={styles.clientBox}>
-
                 <View style={styles.clientAvatar}>
-
-                  <Ionicons
-                    name="person-outline"
-                    size={22}
-                    color="#FFFFFF"
-                  />
-
+                  <Ionicons name="person-outline" size={22} color="#FFFFFF" />
                 </View>
 
                 <View>
-
                   <Text style={styles.modalClientName}>
                     {selectedRequest?.clientName}
                   </Text>
-
                   <Text style={styles.modalLocation}>
                     {selectedRequest?.location}
                   </Text>
-
                 </View>
-
               </View>
 
-              {/* =================================================
-                          PROJECT INFORMATION
-              ================================================= */}
-
               <View style={styles.infoGrid}>
-
                 <DetailBox
                   icon="business-outline"
                   title="Project Type"
                   value={selectedRequest?.projectType}
                 />
-
                 <DetailBox
                   icon="resize-outline"
                   title="Plot Size"
                   value={selectedRequest?.plotSize}
                 />
-
                 <DetailBox
                   icon="layers-outline"
                   title="Floors"
                   value={selectedRequest?.floors}
                 />
-
                 <DetailBox
                   icon="bed-outline"
                   title="Bedrooms"
                   value={selectedRequest?.bedrooms}
                 />
-
                 <DetailBox
                   icon="water-outline"
                   title="Bathrooms"
                   value={selectedRequest?.bathrooms}
                 />
-
                 <DetailBox
                   icon="calendar-outline"
                   title="Deadline"
                   value={selectedRequest?.deadline}
                 />
-
               </View>
 
-              {/* =================================================
-                              BUDGET
-              ================================================= */}
-
               <View style={styles.budgetBox}>
-
                 <View>
-
-                  <Text style={styles.modalBudgetLabel}>
-                    Client Budget
-                  </Text>
-
-                  <Text style={styles.modalBudget}>
-                    {selectedRequest?.budget}
-                  </Text>
-
+                  <Text style={styles.modalBudgetLabel}>Client Budget</Text>
+                  <Text style={styles.modalBudget}>{selectedRequest?.budget}</Text>
                 </View>
 
                 <View style={styles.walletCircle}>
-
-                  <Ionicons
-                    name="wallet-outline"
-                    size={22}
-                    color="#6D4D35"
-                  />
-
+                  <Ionicons name="wallet-outline" size={22} color="#6D4D35" />
                 </View>
-
               </View>
 
-              {/* =================================================
-                          DESCRIPTION
-              ================================================= */}
-
-              <Text style={styles.detailHeading}>
-                Project Description
-              </Text>
-
+              <Text style={styles.detailHeading}>Project Description</Text>
               <View style={styles.descriptionBox}>
-
                 <Text style={styles.descriptionText}>
                   {selectedRequest?.description}
                 </Text>
-
               </View>
 
-              {/* =================================================
-                          REQUIREMENTS
-              ================================================= */}
-
-              <Text style={styles.detailHeading}>
-                Client Requirements
-              </Text>
-
+              <Text style={styles.detailHeading}>Client Requirements</Text>
               <View style={styles.descriptionBox}>
-
                 <Text style={styles.descriptionText}>
                   {selectedRequest?.requirements}
                 </Text>
-
               </View>
-
-              {/* =================================================
-                            BUTTONS
-              ================================================= */}
 
               <View style={styles.modalButtons}>
-
                 <TouchableOpacity
-                  style={styles.rejectButton}
+                  style={[styles.rejectButton, actionLoading && styles.disabledButton]}
                   activeOpacity={0.7}
-                  onPress={() =>
-                    setDetailModalVisible(false)
-                  }
+                  disabled={actionLoading}
+                  onPress={handleReject}
                 >
-
-                  <Text style={styles.rejectText}>
-                    Reject
-                  </Text>
-
+                  <Text style={styles.rejectText}>Reject</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={styles.acceptButton}
+                  style={[styles.acceptButton, actionLoading && styles.disabledButton]}
                   activeOpacity={0.7}
-                  onPress={() =>
-                    setDetailModalVisible(false)
-                  }
+                  disabled={actionLoading}
+                  onPress={handleAccept}
                 >
-
-                  <Ionicons
-                    name="checkmark"
-                    size={17}
-                    color="#FFFFFF"
-                  />
-
-                  <Text style={styles.acceptText}>
-                    Accept Request
-                  </Text>
-
+                  {actionLoading ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Ionicons name="checkmark" size={17} color="#FFFFFF" />
+                      <Text style={styles.acceptText}>Accept Request</Text>
+                    </>
+                  )}
                 </TouchableOpacity>
-
               </View>
-
             </ScrollView>
-
           </View>
-
         </View>
-
       </Modal>
 
+      {/* "Complete your profile" POPUP */}
+      <Modal
+        visible={showCompletePopup}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => {}}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.popupContainer}>
+            <View style={styles.popupIconCircle}>
+              <Ionicons name="person-circle-outline" size={30} color="#6D4D35" />
+            </View>
+            <Text style={styles.popupTitle}>Complete your profile</Text>
+            <Text style={styles.popupMessage}>
+              Aage badhne ke liye pehle apni profile complete karna zaroori hai.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.popupButton}
+              activeOpacity={0.8}
+              onPress={() => {
+                setShowCompletePopup(false);
+                navigation.navigate('CNICVerification');
+              }}
+            >
+              <Text style={styles.popupButtonText}>Now</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
-
 
 // =========================================================
 // DETAIL BOX COMPONENT
 // =========================================================
 
-const DetailBox = ({
-  icon,
-  title,
-  value,
-}) => {
-
+const DetailBox = ({ icon, title, value }) => {
   return (
-
     <View style={styles.detailBox}>
-
       <View style={styles.detailIcon}>
-
-        <Ionicons
-          name={icon}
-          size={17}
-          color="#6D4D35"
-        />
-
+        <Ionicons name={icon} size={17} color="#6D4D35" />
       </View>
-
-      <Text style={styles.detailLabel}>
-        {title}
-      </Text>
-
-      <Text style={styles.detailValue}>
-        {value}
-      </Text>
-
+      <Text style={styles.detailLabel}>{title}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
     </View>
-
   );
 };
 
-
 export default Freelancer;
-
 
 // =========================================================
 // STYLES
 // =========================================================
 
 const styles = StyleSheet.create({
-
   safeArea: {
     flex: 1,
     backgroundColor: '#F8F5F3',
   },
-
+  loaderContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   container: {
     flex: 1,
     backgroundColor: '#F8F5F3',
   },
-
   contentContainer: {
     paddingBottom: 20,
   },
-
-
-  // =====================================================
-  // HEADER
-  // =====================================================
-
   header: {
-    backgroundColor: '#3E2723',
-
+    backgroundColor: '#6D4D35',
     paddingHorizontal: 20,
     paddingTop: 20,
     paddingBottom: 36,
-
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
-
+  },
+  headerTopRow: {
+    backgroundColor: '#F8F3EC',
+    marginHorizontal: -20,
+    marginTop: -20,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-
-  headerLeft: {
+  brand: {
+    flexDirection: 'row',
+    alignItems: 'center',
     flex: 1,
   },
-
+  brandName: {
+    color: '#6D4D35',
+    fontSize: 19,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  headerInfo: {
+    marginTop: 12,
+  },
+  headerLogo: {
+    width: 46,
+    height: 46,
+    marginRight: -8,
+  },
   welcomeText: {
     color: '#CDBDB7',
     fontSize: 13,
     marginBottom: 3,
   },
-
   userName: {
     color: '#FFFFFF',
     fontSize: 22,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
-
+  userRole: {
+    color: '#E8DDD7',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 1,
+  },
   locationRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 7,
   },
-
   locationText: {
     color: '#D7C9C3',
     fontSize: 11,
     marginLeft: 4,
   },
-
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
   },
-
-
-  // =====================================================
-  // NOTIFICATION
-  // =====================================================
-
   notificationButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
-
-    backgroundColor: 'rgba(255,255,255,0.12)',
-
+    backgroundColor: '#EFE3D6',
     justifyContent: 'center',
     alignItems: 'center',
-
     position: 'relative',
   },
-
   notificationBadge: {
     position: 'absolute',
-
     top: -2,
     right: -1,
-
     minWidth: 17,
     height: 17,
-
     borderRadius: 9,
-
     paddingHorizontal: 4,
-
     backgroundColor: '#6D4D35',
-
     justifyContent: 'center',
     alignItems: 'center',
-
     borderWidth: 2,
     borderColor: '#3E2723',
   },
-
   badgeText: {
     color: '#FFFFFF',
     fontSize: 8,
     fontWeight: '700',
   },
-
-
-  // =====================================================
-  // PROFILE
-  // =====================================================
-
   profileButton: {
     width: 46,
     height: 46,
     borderRadius: 23,
-
     padding: 2,
-
     backgroundColor: '#FFFFFF',
-
     justifyContent: 'center',
     alignItems: 'center',
   },
-
   profileImage: {
     width: 40,
     height: 40,
     borderRadius: 20,
   },
-
-
-  // =====================================================
-  // EARNING CARD
-  // =====================================================
-
   earningCard: {
     backgroundColor: '#FFFFFF',
-
     marginHorizontal: 18,
     marginTop: -18,
-
     borderRadius: 18,
-
     paddingHorizontal: 18,
     paddingVertical: 18,
-
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-
     shadowColor: '#000',
-
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-
+    shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
-
     elevation: 4,
   },
-
   earningTitle: {
     color: '#867772',
     fontSize: 11,
     marginBottom: 4,
   },
-
   earningAmount: {
     color: '#3E2723',
     fontSize: 21,
     fontWeight: '800',
   },
-
   growthRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 5,
   },
-
   growthText: {
     color: '#438A5E',
     fontSize: 9,
     marginLeft: 4,
   },
-
   detailsButton: {
     flexDirection: 'row',
     alignItems: 'center',
-
     paddingHorizontal: 12,
     paddingVertical: 8,
-
     borderRadius: 10,
-
     backgroundColor: '#F5EFEC',
   },
-
   detailsText: {
     color: '#6D4D35',
     fontSize: 10,
     fontWeight: '700',
     marginRight: 3,
   },
-
-
-  // =====================================================
-  // STATS
-  // =====================================================
-
   statsContainer: {
     flexDirection: 'row',
-
     marginHorizontal: 18,
     marginTop: 17,
-
     backgroundColor: '#FFFFFF',
-
     borderRadius: 18,
-
     paddingVertical: 16,
-
     shadowColor: '#000',
-
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 5,
-
     elevation: 2,
   },
-
   statBox: {
     flex: 1,
     alignItems: 'center',
   },
-
   statDivider: {
     width: 1,
-
     backgroundColor: '#EEE7E4',
-
     marginVertical: 7,
   },
-
   statIconCircle: {
     width: 34,
     height: 34,
-
     borderRadius: 17,
-
     backgroundColor: '#F3EAE6',
-
     justifyContent: 'center',
     alignItems: 'center',
-
     marginBottom: 6,
   },
-
   statNumber: {
     color: '#3E2723',
     fontSize: 18,
     fontWeight: '800',
   },
-
   statTitle: {
     color: '#81736E',
     fontSize: 9,
     marginTop: 2,
   },
-
-
-  // =====================================================
-  // SECTION
-  // =====================================================
-
   sectionHeader: {
     marginHorizontal: 20,
-
     marginTop: 25,
     marginBottom: 12,
-
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-
   sectionTitle: {
     color: '#3E2723',
     fontSize: 16,
     fontWeight: '800',
   },
-
   sectionSubtitle: {
     color: '#968A85',
     fontSize: 9,
     marginTop: 3,
   },
-
   seeAll: {
     color: '#6D4D35',
     fontSize: 11,
     fontWeight: '800',
   },
-
-
-  // =====================================================
-  // REQUEST CARD
-  // =====================================================
-
   requestCard: {
     backgroundColor: '#FFFFFF',
-
     marginHorizontal: 18,
     marginBottom: 10,
-
     padding: 13,
-
     borderRadius: 16,
-
     flexDirection: 'row',
     alignItems: 'center',
-
     shadowColor: '#000',
-
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 5,
-
     elevation: 2,
   },
-
   projectIcon: {
     width: 50,
     height: 50,
-
     borderRadius: 14,
-
     backgroundColor: '#F2E8E4',
-
     justifyContent: 'center',
     alignItems: 'center',
   },
-
   requestInfo: {
     flex: 1,
     marginLeft: 12,
   },
-
   projectTitle: {
     color: '#3E2723',
-
     fontSize: 13,
     fontWeight: '700',
-
     marginBottom: 2,
   },
-
   requestClient: {
     color: '#6D4D35',
-
     fontSize: 9,
     fontWeight: '600',
-
     marginBottom: 4,
   },
-
   smallInfoRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-
   clientName: {
     color: '#8E817C',
-
     fontSize: 9,
-
     marginLeft: 3,
   },
   budget: {
@@ -1267,9 +1284,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  // =====================================================
-  // EMPTY REQUESTS
-  // =====================================================
   emptyContainer: {
     marginHorizontal: 18,
     backgroundColor: '#FFFFFF',
@@ -1285,7 +1299,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3EAE6',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 13,  },
+    marginBottom: 13,
+  },
   emptyTitle: {
     color: '#3E2723',
     fontSize: 15,
@@ -1298,10 +1313,6 @@ const styles = StyleSheet.create({
     marginTop: 7,
     lineHeight: 16,
   },
-  // =====================================================
-  // MODAL
-  // ====================================================
-
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(30,20,17,0.60)',
@@ -1344,10 +1355,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  // =====================================================
-  // CLIENT BOX
-  // =====================================================
-
   clientBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1368,16 +1375,13 @@ const styles = StyleSheet.create({
   modalClientName: {
     color: '#3E2723',
     fontSize: 13,
-  fontWeight: '800',
+    fontWeight: '800',
   },
   modalLocation: {
     color: '#948680',
     fontSize: 9,
     marginTop: 3,
   },
-  // =====================================================
-  // DETAIL GRID
-  // =====================================================
   infoGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1409,9 +1413,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 3,
   },
-  // =====================================================
-  // BUDGET
-  // =====================================================
   budgetBox: {
     backgroundColor: '#6D4D35',
     borderRadius: 15,
@@ -1426,14 +1427,12 @@ const styles = StyleSheet.create({
     color: '#DDCFCA',
     fontSize: 9,
   },
-
   modalBudget: {
     color: '#FFFFFF',
     fontSize: 18,
     fontWeight: '800',
     marginTop: 3,
   },
-
   walletCircle: {
     width: 43,
     height: 43,
@@ -1442,17 +1441,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  // =====================================================
-  // DESCRIPTION
-  // =====================================================
-
   detailHeading: {
     color: '#3E2723',
     fontSize: 12,
     fontWeight: '800',
     marginBottom: 7,
   },
-
   descriptionBox: {
     backgroundColor: '#F9F6F4',
     borderRadius: 12,
@@ -1466,59 +1460,91 @@ const styles = StyleSheet.create({
     fontSize: 9,
     lineHeight: 16,
   },
-  // =====================================================
-  // MODAL BUTTONS
-  // =====================================================
   modalButtons: {
     flexDirection: 'row',
     gap: 10,
     marginTop: 3,
-   marginBottom: 5,
+    marginBottom: 5,
   },
   rejectButton: {
     flex: 1,
     height: 45,
     borderRadius: 12,
-
     borderWidth: 1,
-
     borderColor: '#6D4D35',
-
     justifyContent: 'center',
     alignItems: 'center',
   },
-
   rejectText: {
     color: '#6D4D35',
-
     fontSize: 11,
-
     fontWeight: '800',
   },
-
   acceptButton: {
     flex: 1.6,
-
     height: 45,
-
     borderRadius: 12,
-
     backgroundColor: '#6D4D35',
-
     flexDirection: 'row',
-
     justifyContent: 'center',
     alignItems: 'center',
-
     gap: 5,
   },
-
   acceptText: {
     color: '#FFFFFF',
-
     fontSize: 11,
-
     fontWeight: '800',
   },
-
+  disabledButton: {
+    opacity: 0.6,
+  },
+  unreadDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#C0392B',
+    marginRight: 5,
+  },
+  // "Complete your profile" POPUP STYLES
+  popupContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+  },
+  popupIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#F3EAE6',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  popupTitle: {
+    color: '#3E2723',
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  popupMessage: {
+    color: '#71645F',
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 20,
+  },
+  popupButton: {
+    backgroundColor: '#6D4D35',
+    borderRadius: 12,
+    paddingVertical: 13,
+    width: '100%',
+    alignItems: 'center',
+  },
+  popupButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
 });

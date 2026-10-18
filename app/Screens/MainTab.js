@@ -9,14 +9,33 @@ import Architect from "./Architect"
 import Profile from "./Profile";
 import Chat from "./Chat";
 import Home from "./Home";
-import Template from "./Template";
+import History from "./History";
+import { useTheme } from "../Theme/ThemeProvider";
 //import Projects from"./Projects";
 
 const Tab = createBottomTabNavigator();
 
 const BottomTab = () => {
+  const { theme, t } = useTheme();
   return (
-    <Tab.Navigator initialRouteName="Home">
+    <Tab.Navigator
+      initialRouteName="Home"
+      style={{ flex: 1, minHeight: "100%" }}
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { flex: 1, backgroundColor: theme.background },
+        tabBarActiveTintColor: "#6D4D35",
+        tabBarInactiveTintColor: theme.subText,
+        tabBarStyle: {
+          backgroundColor: theme.card,
+          borderTopColor: theme.border,
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+        },
+      }}
+    >
 
 
 {/* Projects Screen 
@@ -33,9 +52,9 @@ const BottomTab = () => {
           name="Architect"
           component={Architect}
           options={{
-          headerShown: false,
+          tabBarLabel: t("architect"),
           tabBarIcon: ({ color, size }) => (
-        <FontAwesome5 name="user-tie" size={24} color="#6D4D35" /> ), }} />
+        <FontAwesome5 name="user-tie" size={24} color={color} /> ), }} />
 
 
 {/* Chat Screen */}
@@ -43,9 +62,9 @@ const BottomTab = () => {
           name="Chat"
           component={Chat}
           options={{
-          headerShown: false,
+          tabBarLabel: t("chat"),
           tabBarIcon: ({ color, size }) => (
-         <Entypo name="chat" size={24} color="#6D4D35" /> ), }} />
+         <Entypo name="chat" size={24} color={color} /> ), }} />
 
 
       {/* Home Screen */}
@@ -53,21 +72,21 @@ const BottomTab = () => {
         name="Home"
         component={Home}
         options={{
-          headerShown: false,
+          tabBarLabel: t("home"),
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={24} color="#6D4D35" />
+            <Ionicons name="home" size={24} color={color} />
         ), }}/>
 
      
 
-      {/* Template Screen */}
+      {/* History Screen: renamed from Template because this bottom tab now shows history. */}
       <Tab.Screen
-        name="Template"
-        component={Template}
+        name="History"
+        component={History}
         options={{
-          headerShown: false,
+          tabBarLabel: t("history"),
           tabBarIcon: ({ color, size }) => (
-            <Octicons name="repo-template" size={24} color="#6D4D35" />
+            <Octicons name="history" size={24} color={color} />
           ),
         }}
       />
@@ -76,9 +95,9 @@ const BottomTab = () => {
         name="Profile"
         component={Profile}
         options={{
-          headerShown: false,
+          tabBarLabel: t("profile"),
           tabBarIcon: ({ color, size }) => (
-           <FontAwesome name="user-circle-o" size={24} color="#6D4D35" />
+           <FontAwesome name="user-circle-o" size={24} color={color} />
           ),
         }}
       />

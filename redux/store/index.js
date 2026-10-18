@@ -1,7 +1,9 @@
 // import AsyncStorage from "@react-native-async-storage/async-storage";
 import { combineReducers, configureStore } from "@reduxjs/toolkit";
 import { persistReducer, persistStore } from "redux-persist";
+// `index.js` is already inside `redux/store`, so the slice is one level up.
 import HomeDataSlice from "../Slices/HomeDataSlice.js";
+
 
 // AsyncStorage is intentionally disabled. This keeps Redux data only while
 // the app is open and avoids an undefined storage reference.
@@ -42,4 +44,3 @@ const store = configureStore({
 const persistor = persistStore(store);
 
 export { persistor, store };
-

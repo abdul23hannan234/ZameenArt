@@ -2,23 +2,12 @@
 
 import React, { useState } from 'react';
 
-import {
-  SafeAreaView,
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  StatusBar,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  Alert,
-} from 'react-native';
+import { SafeAreaView, View, TextInput, TouchableOpacity, StyleSheet, StatusBar, KeyboardAvoidingView, Platform, ScrollView, Alert } from 'react-native';
+import Text from './ThemedText';
 // import { supabase } from '../../Supabase';
 import { supabase } from '../../Supabase';
 import { useDispatch } from 'react-redux';
-import { setProfileCompleted } from '../redux/Slices/HomeDataSlice';
+import { setProfileCompleted } from '../../redux/Slices/HomeDataSlice';
 
 
 export default function BankVerification({ navigation }) {

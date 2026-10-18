@@ -1,18 +1,13 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  KeyboardAvoidingView,
-  Platform,
-} from 'react-native';
+import { View, TextInput, TouchableOpacity, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, ActivityIndicator, Alert } from 'react-native';
+import Text from './ThemedText';
 
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { supabase } from '@/Supabase';
+import { useTheme } from "../Theme/ThemeProvider";
 
 const AISearch = ({ navigation }) => {
+  const { theme, darkMode } = useTheme();
 
   // Counters
   const [bedroom, setBedroom] = useState(0);
@@ -21,8 +16,19 @@ const AISearch = ({ navigation }) => {
   const [lounge, setLounge] = useState(0);
   const [drawingRoom, setDrawingRoom] = useState(0);
 
+  // Area Size (pehle ye inputs uncontrolled the, ab state hai)
+  const [areaSize, setAreaSize] = useState('');
+  const [areaSq, setAreaSq] = useState('');
+  const [areaFt, setAreaFt] = useState('');
+
+  // Estimated Budget (pehle ye bhi uncontrolled tha)
+  const [estimatedBudget, setEstimatedBudget] = useState('');
+
   // Description
   const [description, setDescription] = useState('');
+
+  // Saving / Generating state
+  const [generating, setGenerating] = useState(false);
 
   // Increase Counter
   const increase = (setter, value) => {
@@ -56,8 +62,69 @@ const AISearch = ({ navigation }) => {
       ? 0
       : description.trim().split(/\s+/).length;
 
+  // =========================================================
+  // GENERATE BUTTON - saves the house details into
+  // 'ai_generated_designs' table, then navigates to
+  // ProcessingScreen along with the new row's id.
+  // =========================================================
+
+  const handleGenerate = async () => {
+    if (!areaSize.trim()) {
+      Alert.alert('Area Size Required', 'Please enter the area size.');
+      return;
+    }
+
+    if (!description.trim()) {
+      Alert.alert('Description Required', 'Please describe your requirements.');
+      return;
+    }
+
+    try {
+      setGenerating(true);
+
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        Alert.alert('Error', 'Unable to find logged in user.');
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('ai_generated_designs')
+        .insert({
+          user_id: user.id,
+          area_size: areaSize ? Number(areaSize) : null,
+          area_sq: areaSq ? Number(areaSq) : null,
+          area_ft: areaFt ? Number(areaFt) : null,
+          bedroom,
+          washroom,
+          kitchen,
+          lounge,
+          drawing_room: drawingRoom,
+          estimated_budget: estimatedBudget ? Number(estimatedBudget) : null,
+          description: description.trim(),
+          status: 'pending',
+        })
+        .select()
+        .single();
+
+      if (error) {
+        console.log('AI Design save error:', error);
+        Alert.alert('Unable to save details', error.message);
+        return;
+      }
+
+      navigation.navigate('ProcessingScreen', { designId: data.id });
+    } catch (error) {
+      console.log('Generate Error:', error);
+      Alert.alert('Error', error?.message || 'Unable to generate design. Please try again.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
   return (
-    <View style={styles.bg}>
+    <View style={[styles.bg, darkMode && { backgroundColor: theme.background }]}>
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -177,7 +244,7 @@ const AISearch = ({ navigation }) => {
 
           {/* ================= MAIN CARD ================= */}
 
-          <View style={styles.card}>
+          <View style={[styles.card, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
 
             {/* Heading */}
             <Text style={styles.heading}>
@@ -198,6 +265,8 @@ const AISearch = ({ navigation }) => {
                 placeholderTextColor="#555"
                 style={styles.input}
                 keyboardType="numeric"
+                value={areaSize}
+                onChangeText={setAreaSize}
               />
 
               <TextInput
@@ -205,6 +274,8 @@ const AISearch = ({ navigation }) => {
                 placeholderTextColor="#555"
                 style={styles.smallInput}
                 keyboardType="numeric"
+                value={areaSq}
+                onChangeText={setAreaSq}
               />
 
               <TextInput
@@ -212,6 +283,8 @@ const AISearch = ({ navigation }) => {
                 placeholderTextColor="#555"
                 style={styles.smallInput}
                 keyboardType="numeric"
+                value={areaFt}
+                onChangeText={setAreaFt}
               />
 
             </View>
@@ -485,6 +558,8 @@ const AISearch = ({ navigation }) => {
                 placeholderTextColor="#555"
                 style={styles.budgetInput}
                 keyboardType="numeric"
+                value={estimatedBudget}
+                onChangeText={setEstimatedBudget}
               />
 
             </View>
@@ -513,20 +588,25 @@ const AISearch = ({ navigation }) => {
 
             <TouchableOpacity
               style={styles.continueButton}
-              onPress={() =>
-                navigation.navigate('ProcessingScreen')
-              }
+              onPress={handleGenerate}
+              disabled={generating}
             >
 
-              <Text style={styles.buttonText}>
-                Genrate
-              </Text>
+              {generating ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Text style={styles.buttonText}>
+                    Genrate
+                  </Text>
 
-              <Ionicons
-                name="arrow-forward"
-                size={21}
-                color="#FFFFFF"
-              />
+                  <Ionicons
+                    name="arrow-forward"
+                    size={21}
+                    color="#FFFFFF"
+                  />
+                </>
+              )}
 
             </TouchableOpacity>
 

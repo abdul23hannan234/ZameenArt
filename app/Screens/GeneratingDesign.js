@@ -1,10 +1,6 @@
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  SafeAreaView,
-} from 'react-native';
+import { View, StyleSheet, SafeAreaView } from 'react-native';
+import Text from './ThemedText';
 
 const GeneratingDesign = () => {
   return (

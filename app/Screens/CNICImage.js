@@ -1,28 +1,21 @@
 import React, { useState } from "react";
-import {
-  SafeAreaView,
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Image,
-  Alert,
-  ScrollView,
-} from "react-native";
+import { SafeAreaView, View, StyleSheet, TouchableOpacity, Image, Alert, ScrollView, ActivityIndicator } from 'react-native';
+import Text from './ThemedText';
 
 import { Ionicons, FontAwesome5 } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
+import { supabase } from '../../Supabase';
 
 const CNICImage = ({ navigation }) => {
   const [frontImage, setFrontImage] = useState(null);
   const [backImage, setBackImage] = useState(null);
+  const [saving, setSaving] = useState(false);
 
   // ========================================
   // PICK IMAGE FROM GALLERY
   // ========================================
   const pickImage = async (side) => {
     try {
-      // Ask for gallery permission
       const permission =
         await ImagePicker.requestMediaLibraryPermissionsAsync();
 
@@ -34,16 +27,13 @@ const CNICImage = ({ navigation }) => {
         return;
       }
 
-      // Open gallery
-      // IMPORTANT:
-      // allowsEditing is FALSE so mobile does NOT open Crop screen
+      // allowsEditing FALSE so mobile does NOT open Crop screen
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
         allowsEditing: false,
         quality: 0.8,
       });
 
-      // If user selects an image
       if (!result.canceled) {
         const selectedImage = result.assets[0];
 
@@ -59,7 +49,6 @@ const CNICImage = ({ navigation }) => {
           return;
         }
 
-        // Save image according to front/back
         if (side === "front") {
           setFrontImage(selectedImage.uri);
         } else {
@@ -68,11 +57,7 @@ const CNICImage = ({ navigation }) => {
       }
     } catch (error) {
       console.log("Image Picker Error:", error);
-
-      Alert.alert(
-        "Error",
-        "Something went wrong while selecting the image."
-      );
+      Alert.alert("Error", "Something went wrong while selecting the image.");
     }
   };
 
@@ -88,9 +73,36 @@ const CNICImage = ({ navigation }) => {
   };
 
   // ========================================
+  // UPLOAD IMAGE TO SUPABASE STORAGE
+  // (arrayBuffer use kiya hai, Expo mein blob se kabhi kabhi
+  //  0 byte file upload ho jati hai)
+  // ========================================
+  const uploadImage = async (uri, path) => {
+    const response = await fetch(uri);
+    const arrayBuffer = await response.arrayBuffer();
+
+    const { error: uploadError } = await supabase.storage
+      .from('architect-uploads')
+      .upload(path, arrayBuffer, {
+        upsert: true,
+        contentType: 'image/jpeg',
+      });
+
+    if (uploadError) {
+      throw uploadError;
+    }
+
+    const { data } = supabase.storage
+      .from('architect-uploads')
+      .getPublicUrl(path);
+
+    return data.publicUrl;
+  };
+
+  // ========================================
   // CONTINUE BUTTON
   // ========================================
-  const handleContinue = () => {
+  const handleContinue = async () => {
     if (!frontImage || !backImage) {
       Alert.alert(
         "CNIC Required",
@@ -99,8 +111,51 @@ const CNICImage = ({ navigation }) => {
       return;
     }
 
-    // Next screen
-    navigation.navigate("CompleteProfile");
+    try {
+      setSaving(true);
+
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        Alert.alert("Error", "Unable to find logged in user.");
+        return;
+      }
+
+      const frontUrl = await uploadImage(
+        frontImage,
+        `${user.id}/cnic_front.jpg`
+      );
+
+      const backUrl = await uploadImage(
+        backImage,
+        `${user.id}/cnic_back.jpg`
+      );
+
+      // Front aur back alag alag columns mein save
+      const { error } = await supabase
+        .from('architect_profile')
+        .update({
+          cnic_image_url: frontUrl,        // CNIC FRONT
+          cnic_back_image_url: backUrl,    // CNIC BACK
+        })
+        .eq('id', user.id);
+
+      if (error) {
+        console.log("CNIC save error:", error);
+        Alert.alert("Unable to save CNIC images", error.message);
+        return;
+      }
+
+      navigation.navigate("CompleteProfile");
+    } catch (error) {
+      console.log("CNIC Upload Error:", error);
+      Alert.alert(
+        "Error",
+        error?.message || "Unable to upload CNIC images. Please try again."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   // ========================================
@@ -111,14 +166,12 @@ const CNICImage = ({ navigation }) => {
 
     return (
       <View style={styles.uploadBox}>
-        {/* TITLE */}
         <Text style={styles.uploadTitle}>
           {isFront ? "CNIC Front Side" : "CNIC Back Side"}
         </Text>
 
         {image ? (
           <>
-            {/* IMAGE PREVIEW */}
             <View style={styles.imageContainer}>
               <Image
                 source={{ uri: image }}
@@ -126,71 +179,42 @@ const CNICImage = ({ navigation }) => {
                 resizeMode="cover"
               />
 
-              {/* REMOVE BUTTON */}
               <TouchableOpacity
                 style={styles.removeButton}
                 onPress={() => removeImage(side)}
               >
-                <Ionicons
-                  name="close"
-                  size={22}
-                  color="#FFFFFF"
-                />
+                <Ionicons name="close" size={22} color="#FFFFFF" />
               </TouchableOpacity>
             </View>
 
-            {/* CHANGE IMAGE BUTTON */}
             <TouchableOpacity
               style={styles.changeButton}
               onPress={() => pickImage(side)}
             >
-              <Ionicons
-                name="image-outline"
-                size={20}
-                color="#603019"
-              />
-
-              <Text style={styles.changeText}>
-                Change Image
-              </Text>
+              <Ionicons name="image-outline" size={20} color="#603019" />
+              <Text style={styles.changeText}>Change Image</Text>
             </TouchableOpacity>
           </>
         ) : (
           <>
-            {/* CNIC ICON */}
             <TouchableOpacity
               style={styles.iconContainer}
               onPress={() => pickImage(side)}
             >
-              <FontAwesome5
-                name="id-card"
-                size={60}
-                color="#815B43"
-              />
+              <FontAwesome5 name="id-card" size={60} color="#815B43" />
 
-              {/* PLUS BUTTON */}
               <View style={styles.plusCircle}>
-                <Ionicons
-                  name="add"
-                  size={25}
-                  color="#FFFFFF"
-                />
+                <Ionicons name="add" size={25} color="#FFFFFF" />
               </View>
             </TouchableOpacity>
 
-            {/* UPLOAD TEXT */}
-            <TouchableOpacity
-              onPress={() => pickImage(side)}
-            >
+            <TouchableOpacity onPress={() => pickImage(side)}>
               <Text style={styles.tapText}>
                 Tap to upload {isFront ? "front" : "back"} side
               </Text>
             </TouchableOpacity>
 
-            {/* FILE FORMAT */}
-            <Text style={styles.fileText}>
-              JPG, PNG (Max 5MB)
-            </Text>
+            <Text style={styles.fileText}>JPG, PNG (Max 5MB)</Text>
           </>
         )}
       </View>
@@ -206,65 +230,34 @@ const CNICImage = ({ navigation }) => {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* ========================================
-            HEADER
-        ======================================== */}
-
+        {/* HEADER */}
         <View style={styles.header}>
-          {/* BACK BUTTON */}
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => navigation.goBack()}
           >
-            <Ionicons
-              name="arrow-back"
-              size={32}
-              color="#603019"
-            />
+            <Ionicons name="arrow-back" size={32} color="#603019" />
           </TouchableOpacity>
 
-          {/* HEADER TITLE */}
-          <Text style={styles.headerTitle}>
-            Upload CNIC
-          </Text>
+          <Text style={styles.headerTitle}>Upload CNIC</Text>
 
-          {/* RIGHT SPACE */}
           <View style={styles.headerRight} />
         </View>
 
-        {/* ========================================
-            DESCRIPTION
-        ======================================== */}
-
+        {/* DESCRIPTION */}
         <Text style={styles.description}>
           Please upload clear images of your CNIC{"\n"}
           front and back.
         </Text>
 
-        {/* ========================================
-            FRONT CNIC
-        ======================================== */}
+        {/* FRONT CNIC */}
+        <UploadBox side="front" image={frontImage} />
 
-        <UploadBox
-          side="front"
-          image={frontImage}
-        />
+        {/* BACK CNIC */}
+        <UploadBox side="back" image={backImage} />
 
-        {/* ========================================
-            BACK CNIC
-        ======================================== */}
-
-        <UploadBox
-          side="back"
-          image={backImage}
-        />
-
-        {/* ========================================
-            SECURITY BOX
-        ======================================== */}
-
+        {/* SECURITY BOX */}
         <View style={styles.securityBox}>
-          {/* SECURITY ICON */}
           <View style={styles.securityIcon}>
             <Ionicons
               name="shield-checkmark-outline"
@@ -273,7 +266,6 @@ const CNICImage = ({ navigation }) => {
             />
           </View>
 
-          {/* SECURITY TEXT */}
           <View style={styles.securityTextContainer}>
             <Text style={styles.securityTitle}>
               Your information is safe with us.
@@ -285,21 +277,20 @@ const CNICImage = ({ navigation }) => {
           </View>
         </View>
 
-        {/* ========================================
-            CONTINUE BUTTON
-        ======================================== */}
-
+        {/* CONTINUE BUTTON */}
         <TouchableOpacity
           style={[
             styles.continueButton,
-            (!frontImage || !backImage) &&
-              styles.disabledButton,
+            (!frontImage || !backImage) && styles.disabledButton,
           ]}
+          disabled={saving}
           onPress={handleContinue}
         >
-          <Text style={styles.continueText}>
-            Continue
-          </Text>
+          {saving ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.continueText}>Continue</Text>
+          )}
         </TouchableOpacity>
 
         <View style={{ height: 25 }} />
@@ -313,10 +304,6 @@ const CNICImage = ({ navigation }) => {
 // ========================================
 
 const styles = StyleSheet.create({
-  // ========================================
-  // MAIN CONTAINER
-  // ========================================
-
   safeArea: {
     flex: 1,
     backgroundColor: "#FFFFFF",
@@ -327,10 +314,7 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
 
-  // ========================================
   // HEADER
-  // ========================================
-
   header: {
     height: 75,
     flexDirection: "row",
@@ -356,10 +340,7 @@ const styles = StyleSheet.create({
     width: 50,
   },
 
-  // ========================================
   // DESCRIPTION
-  // ========================================
-
   description: {
     textAlign: "center",
     fontSize: 20,
@@ -369,10 +350,7 @@ const styles = StyleSheet.create({
     marginBottom: 48,
   },
 
-  // ========================================
   // UPLOAD BOX
-  // ========================================
-
   uploadBox: {
     width: "100%",
     minHeight: 360,
@@ -395,10 +373,7 @@ const styles = StyleSheet.create({
     marginBottom: 32,
   },
 
-  // ========================================
   // CNIC ICON
-  // ========================================
-
   iconContainer: {
     width: 145,
     height: 100,
@@ -420,10 +395,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
-  // ========================================
   // UPLOAD TEXT
-  // ========================================
-
   tapText: {
     fontSize: 21,
     color: "#3B3B3B",
@@ -437,10 +409,7 @@ const styles = StyleSheet.create({
     marginTop: 15,
   },
 
-  // ========================================
   // IMAGE PREVIEW
-  // ========================================
-
   imageContainer: {
     width: "90%",
     height: 150,
@@ -455,10 +424,7 @@ const styles = StyleSheet.create({
     height: "100%",
   },
 
-  // ========================================
   // REMOVE BUTTON
-  // ========================================
-
   removeButton: {
     position: "absolute",
     right: 8,
@@ -471,10 +437,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
 
-  // ========================================
   // CHANGE IMAGE
-  // ========================================
-
   changeButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -489,10 +452,7 @@ const styles = StyleSheet.create({
     marginLeft: 7,
   },
 
-  // ========================================
   // SECURITY BOX
-  // ========================================
-
   securityBox: {
     width: "100%",
     minHeight: 105,
@@ -532,10 +492,7 @@ const styles = StyleSheet.create({
     lineHeight: 23,
   },
 
-  // ========================================
   // CONTINUE BUTTON
-  // ========================================
-
   continueButton: {
     width: "100%",
     height: 65,

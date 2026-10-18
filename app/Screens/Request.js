@@ -1,27 +1,47 @@
 import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  Modal,
-  Alert,
-} from "react-native";
+import { View, StyleSheet, TextInput, TouchableOpacity, ScrollView, Modal, Alert, ActivityIndicator } from 'react-native';
+import Text from './ThemedText';
+import { supabase } from '@/Supabase';
 
-const Request = ({ navigation }) => {
+// NOTE: this screen must be opened with the architect's id, e.g.
+//   navigation.navigate('Request', { architectId: architect.id })
+// (project_requests.architect_id is NOT NULL, so we need to know who
+// the request is being sent to.)
+
+// Simple v4-style uuid so we know the request's id up-front (it is stored in
+// the architect's notification so the detail screen can load/update it).
+const makeUuid = () =>
+  'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+
+const Request = ({ navigation, route }) => {
+  const architectId = route?.params?.architectId ?? route?.params?.architect_id;
+
   const [projectType, setProjectType] = useState("");
   const [location, setLocation] = useState("");
   const [area, setArea] = useState("");
   const [requirements, setRequirements] = useState("");
   const [budget, setBudget] = useState("");
 
+  // optional detail fields (shown on the architect's request detail screen)
+  const [floors, setFloors] = useState("");
+  const [bedrooms, setBedrooms] = useState("");
+  const [bathrooms, setBathrooms] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [description, setDescription] = useState("");
+
   const [bankId, setBankId] = useState("");
 
   const [showBankModal, setShowBankModal] = useState(false);
   const [showFeeModal, setShowFeeModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+
+  const parseBudget = () => Number(budget.replace(/,/g, "").trim());
 
   const handleNext = () => {
     if (
@@ -34,6 +54,24 @@ const Request = ({ navigation }) => {
       Alert.alert(
         "Required Fields",
         "Please fill all the fields before continuing."
+      );
+      return;
+    }
+
+    const budgetNumber = parseBudget();
+
+    if (Number.isNaN(budgetNumber) || budgetNumber < 0) {
+      Alert.alert(
+        "Invalid Budget",
+        "Please enter a valid budget amount."
+      );
+      return;
+    }
+
+    if (!architectId) {
+      Alert.alert(
+        "Architect Not Selected",
+        "Please open this form from an architect's profile so the request knows who to go to."
       );
       return;
     }
@@ -57,16 +95,87 @@ const Request = ({ navigation }) => {
     }, 300);
   };
 
-  const handleFeeNext = () => {
-    setShowFeeModal(false);
+  const handleFeeNext = async () => {
+    if (submitting) {
+      return;
+    }
 
-    setTimeout(() => {
-      setShowSuccessModal(true);
-    }, 300);
+    try {
+      setSubmitting(true);
+
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        Alert.alert("Error", "Unable to verify your session. Please log in again.");
+        return;
+      }
+
+      const requestId = makeUuid();
+
+      const { error } = await supabase
+        .from('project_requests')
+        .insert({
+          id: requestId,
+          client_id: user.id,
+          architect_id: architectId,
+          project_type: projectType.trim(),
+          location: location.trim(),
+          plot_area: area.trim(),
+          requirements: requirements.trim(),
+          budget: parseBudget(),
+          floors: floors.trim() || null,
+          bedrooms: bedrooms.trim() || null,
+          bathrooms: bathrooms.trim() || null,
+          deadline: deadline.trim() || null,
+          description: description.trim() || null,
+        });
+
+      if (error) {
+        console.log('Project request error:', error);
+        Alert.alert("Unable to send request", error.message);
+        return;
+      }
+
+      const { error: notificationError } = await supabase.functions.invoke(
+        'send-project-request-push',
+        { body: { request_id: requestId } }
+      );
+      if (notificationError) {
+        // The project request is already saved. Keep that success intact and
+        // log delivery setup problems for diagnosis.
+        console.warn('Project request saved, but notification delivery failed:', notificationError.message);
+      }
+
+      setShowFeeModal(false);
+
+      setTimeout(() => {
+        setShowSuccessModal(true);
+      }, 300);
+    } catch (err) {
+      console.log('Project request error:', err);
+      Alert.alert("Error", "Something went wrong while sending your request.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleDone = () => {
     setShowSuccessModal(false);
+
+    // clear the form so it can't be submitted twice by accident
+    setProjectType("");
+    setLocation("");
+    setArea("");
+    setRequirements("");
+    setBudget("");
+    setFloors("");
+    setBedrooms("");
+    setBathrooms("");
+    setDeadline("");
+    setDescription("");
+    setBankId("");
+
+    navigation?.goBack();
   };
 
   return (
@@ -134,6 +243,74 @@ const Request = ({ navigation }) => {
           placeholderTextColor="#999"
           value={area}
           onChangeText={setArea}
+        />
+
+        {/* FLOORS (optional) */}
+        <Text style={styles.label}>
+          Floors (optional)
+        </Text>
+
+        <TextInput
+          style={styles.input}
+          placeholder="e.g. 2"
+          placeholderTextColor="#999"
+          value={floors}
+          onChangeText={setFloors}
+        />
+
+        {/* BEDROOMS (optional) */}
+        <Text style={styles.label}>
+          Bedrooms (optional)
+        </Text>
+
+        <TextInput
+          style={styles.input}
+          placeholder="e.g. 4"
+          placeholderTextColor="#999"
+          value={bedrooms}
+          onChangeText={setBedrooms}
+        />
+
+        {/* BATHROOMS (optional) */}
+        <Text style={styles.label}>
+          Bathrooms (optional)
+        </Text>
+
+        <TextInput
+          style={styles.input}
+          placeholder="e.g. 5"
+          placeholderTextColor="#999"
+          value={bathrooms}
+          onChangeText={setBathrooms}
+        />
+
+        {/* DEADLINE (optional) */}
+        <Text style={styles.label}>
+          Deadline in Days (optional)
+        </Text>
+
+        <TextInput
+          style={styles.input}
+          placeholder="e.g. 25"
+          placeholderTextColor="#999"
+          keyboardType="numeric"
+          value={deadline}
+          onChangeText={setDeadline}
+        />
+
+        {/* DESCRIPTION (optional) */}
+        <Text style={styles.label}>
+          Project Description (optional)
+        </Text>
+
+        <TextInput
+          style={styles.textArea}
+          placeholder="Briefly describe the project..."
+          placeholderTextColor="#999"
+          multiline={true}
+          textAlignVertical="top"
+          value={description}
+          onChangeText={setDescription}
         />
 
         {/* REQUIREMENTS */}
@@ -281,14 +458,20 @@ const Request = ({ navigation }) => {
               style={styles.modalButton}
               onPress={handleFeeNext}
               activeOpacity={0.8}
+              disabled={submitting}
             >
-              <Text style={styles.modalButtonText}>
-                Next
-              </Text>
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.modalButtonText}>
+                  Next
+                </Text>
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() => setShowFeeModal(false)}
+              disabled={submitting}
             >
               <Text style={styles.cancelText}>
                 Cancel

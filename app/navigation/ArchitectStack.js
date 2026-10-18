@@ -6,6 +6,7 @@ import Chat from '../Screens/Chat';
 import MessageScreen from '../Screens/MessageScreen';
 import Projects from '../Screens/Projects';
 import FProfile from '../Screens/FProfile';
+import MyProfile from '../Screens/MyProfile';
 import Portfolio from '../Screens/Portfolio';
 import ProjectRequest from '../Screens/ProjectRequest';
 import Earning from '../Screens/Earning';
@@ -26,6 +27,7 @@ export default function ArchitectStack({ initialRouteName = 'Amaintab' }) {
       <Stack.Screen name="MessageScreen" component={MessageScreen} options={{ headerShown: false }} />
       <Stack.Screen name="Projects" component={Projects} options={{ headerShown: false }} />
       <Stack.Screen name="FProfile" component={FProfile} options={{ headerShown: false }} />
+      <Stack.Screen name="MyProfile" component={MyProfile} options={{ headerShown: false }} />
       <Stack.Screen name="Portfolio" component={Portfolio} options={{ headerShown: false }} />
       <Stack.Screen name="ProjectRequest" component={ProjectRequest} options={{ headerShown: false }} />
       <Stack.Screen name="Earning" component={Earning} options={{ headerShown: false }} />

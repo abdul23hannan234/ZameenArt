@@ -1,12 +1,7 @@
 import React, { useEffect } from 'react';
 
-import {
-  View,
-  Text,
-  StyleSheet,
-  ActivityIndicator,
-  TouchableOpacity,
-} from 'react-native';
+import { View, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import Text from './ThemedText';
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 

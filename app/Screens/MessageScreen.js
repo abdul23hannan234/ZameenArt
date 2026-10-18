@@ -1,7 +1,6 @@
-import React, {useState} from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   Image,
   TouchableOpacity,
@@ -10,222 +9,348 @@ import {
   KeyboardAvoidingView,
   Platform,
   ImageBackground,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
-
-import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import Ionicons from 'react-native-vector-icons/Ionicons';
+import Text from './ThemedText';
+import { MaterialIcons, Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { useTheme } from '../Theme/ThemeProvider';
+import { supabase } from '../../Supabase';
 
-const MessageScreen = ({navigation, route}) => {
+const DEFAULT_AVATAR = 'https://cdn-icons-png.flaticon.com/512/149/149071.png';
+const STORAGE_BUCKET = 'chat-images'; // Supabase Storage mein public bucket banayein
+
+const formatTime = (iso) =>
+  new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+const MessageScreen = ({ navigation, route }) => {
+  const { theme, darkMode } = useTheme();
+
+  const params = route?.params || {};
+  const userName = params.userName || 'User';
+  const otherUserId = params.otherUserId;
+  const userAvatar = params.userAvatar || DEFAULT_AVATAR;
+
+  const [me, setMe] = useState(null);
+  const [conversationId, setConversationId] = useState(params.conversationId || null);
+  const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const meRef = useRef(null);
 
-  const [messages, setMessages] = useState([
-    {
-      id: '1',
-      text: 'Hello 👋',
-      time: '3:09 PM',
-      sender: 'other',
-    },
-  ]);
+  // 1) user + conversation (agar nahi hai to dhoondo ya banao)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { data } = await supabase.auth.getUser();
+      const uid = data?.user?.id;
+      if (!uid || !active) return;
+      setMe(uid);
+      meRef.current = uid;
 
-  const userName = route?.params?.userName || 'User';
+      if (!conversationId && otherUserId) {
+        const { data: existing } = await supabase
+          .from('conversations')
+          .select('id')
+          .or(
+            `and(user1.eq.${uid},user2.eq.${otherUserId}),and(user1.eq.${otherUserId},user2.eq.${uid})`
+          )
+          .maybeSingle();
 
-  // SEND MESSAGE
-  const sendMessage = () => {
-    if (!message.trim()) return;
-
-    const userMsg = {
-      id: Date.now().toString(),
-      text: message,
-      time: new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      sender: 'me',
+        if (existing?.id) {
+          setConversationId(existing.id);
+        } else {
+          const { data: created, error } = await supabase
+            .from('conversations')
+            .insert({ user1: uid, user2: otherUserId })
+            .select('id')
+            .single();
+          if (error) {
+            Alert.alert('Error', error.message);
+            setLoading(false);
+            return;
+          }
+          setConversationId(created.id);
+        }
+      } else if (!conversationId) {
+        setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
     };
+  }, []);
 
-    setMessages(prev => [userMsg, ...prev]);
+  // 2) messages load + read mark
+  const markRead = useCallback(async () => {
+    if (!conversationId || !meRef.current) return;
+    await supabase
+      .from('messages')
+      .update({ is_read: true })
+      .eq('conversation_id', conversationId)
+      .neq('sender_id', meRef.current)
+      .eq('is_read', false);
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    let active = true;
+
+    (async () => {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: false }); // inverted list ke liye newest first
+      if (!active) return;
+      if (!error) setMessages(data || []);
+      setLoading(false);
+      markRead();
+    })();
+
+    // 3) realtime
+    const channel = supabase
+      .channel('messages-' + conversationId)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const m = payload.new;
+          setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
+          if (m.sender_id !== meRef.current) markRead();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          setMessages((prev) => prev.map((x) => (x.id === payload.new.id ? payload.new : x)));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, [conversationId, markRead]);
+
+  const pushLocal = (m) =>
+    setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
+
+  // SEND TEXT
+  const sendMessage = async () => {
+    const text = message.trim();
+    if (!text || !conversationId || sending) return;
+
+    setSending(true);
     setMessage('');
+    const senderId = me || (await supabase.auth.getUser()).data?.user?.id;
+    if (!senderId) {
+      setSending(false);
+      setMessage(text);
+      Alert.alert('Message not sent', 'Please sign in again and retry.');
+      return;
+    }
+    if (!me) {
+      setMe(senderId);
+      meRef.current = senderId;
+    }
+
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({ conversation_id: conversationId, sender_id: senderId, content: text })
+      .select()
+      .single();
+    setSending(false);
+
+    if (error) {
+      setMessage(text);
+      Alert.alert('Message not sent', error.message);
+      return;
+    }
+    pushLocal(data);
   };
 
-  // IMAGE PICKER
+  // IMAGE PICKER + UPLOAD
   const openImagePicker = async () => {
-    const permission =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!conversationId) return;
 
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      alert('Permission required!');
+      Alert.alert('Permission required!');
       return;
     }
 
-    const result =
-      await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true, // crop option
-        aspect: [4, 4],
-        quality: 1,
-      });
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [4, 4],
+      quality: 0.7,
+    });
+    if (result.canceled) return;
 
-    if (!result.canceled) {
-      const selectedImage =
-        result.assets[0].uri;
+    try {
+      setSending(true);
+      const uri = result.assets[0].uri;
+      const ext = (uri.split('.').pop() || 'jpg').split('?')[0].toLowerCase();
+      const path = `${conversationId}/${Date.now()}.${ext}`;
 
-      const imgMsg = {
-        id: Date.now().toString(),
-        image: selectedImage,
-        time: new Date().toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-        sender: 'me',
-      };
+      const res = await fetch(uri);
+      const buffer = await res.arrayBuffer();
 
-      setMessages(prev => [imgMsg, ...prev]);
+      const { error: upErr } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .upload(path, buffer, { contentType: `image/${ext === 'jpg' ? 'jpeg' : ext}` });
+      if (upErr) throw upErr;
+
+      const { data: pub } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+
+      const { data, error } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender_id: me,
+          image_url: pub.publicUrl,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      pushLocal(data);
+    } catch (e) {
+      Alert.alert('Image not sent', e.message || 'Upload failed');
+    } finally {
+      setSending(false);
     }
   };
 
   // RENDER MESSAGE
-  const renderItem = ({item}) => {
-    const isMe = item.sender === 'me';
+  const renderItem = ({ item }) => {
+    const isMe = item.sender_id === me;
 
     return (
       <View
         style={[
           styles.messageContainer,
-          isMe
-            ? styles.myMessage
-            : styles.otherMessage,
+          isMe ? styles.myMessage : styles.otherMessage,
+          darkMode && { backgroundColor: isMe ? '#3b4a2f' : theme.card },
         ]}>
-
-        {/* TEXT MESSAGE */}
-        {item.text && (
-          <Text style={styles.messageText}>
-            {item.text}
+        {!!item.content && (
+          <Text style={[styles.messageText, darkMode && { color: theme.text }]}>
+            {item.content}
           </Text>
         )}
 
-        {/* IMAGE MESSAGE */}
-        {item.image && (
-          <Image
-            source={{uri: item.image}}
-            style={styles.chatImage}
-          />
-        )}
+        {!!item.image_url && <Image source={{ uri: item.image_url }} style={styles.chatImage} />}
 
-        {/* TIME */}
-        <Text style={styles.time}>
-          {item.time}
-        </Text>
+        <View style={styles.metaRow}>
+          <Text style={[styles.time, darkMode && { color: theme.subText }]}>
+            {formatTime(item.created_at)}
+          </Text>
+          {isMe && (
+            <Ionicons
+              name="checkmark-done"
+              size={14}
+              color={item.is_read ? '#34B7F1' : '#999'}
+              style={{ marginLeft: 4, marginTop: 5 }}
+            />
+          )}
+        </View>
       </View>
     );
   };
 
   return (
     <KeyboardAvoidingView
-      style={{flex: 1}}
-      behavior={
-        Platform.OS === 'ios'
-          ? 'padding'
-          : 'height'
-      }>
-
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ImageBackground
-        source={{
-          uri: 'https://i.pinimg.com/736x/5f/89/ef/5f89ef4e66f0dbf70d6c9a0a10f2f31.jpg',
-        }}
-        style={styles.container}>
-
+        source={
+          darkMode
+            ? undefined
+            : {
+                uri: 'https://i.pinimg.com/736x/5f/89/ef/5f89ef4e66f0dbf70d6c9a0a10f2f31.jpg',
+              }
+        }
+        style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
         {/* HEADER */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() =>
-              navigation.goBack()
-            }>
-            <Ionicons
-              name="arrow-back"
-              size={28}
-              color="#000"
-            />
+        <View
+          style={[
+            styles.header,
+            darkMode && { backgroundColor: theme.background, borderBottomColor: theme.border },
+          ]}>
+          <TouchableOpacity onPress={() => navigation.goBack()}>
+            <Ionicons name="arrow-back" size={28} color={darkMode ? theme.text : '#000'} />
           </TouchableOpacity>
 
-          <Image
-            source={{
-              uri: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330',
-            }}
-            style={styles.profile}
-          />
+          <Image source={{ uri: userAvatar }} style={styles.profile} />
 
-          <Text style={styles.userName}>
-            {userName}
-          </Text>
+          <Text style={[styles.userName, darkMode && { color: theme.text }]}>{userName}</Text>
 
-          <MaterialIcons
-            name="more-vert"
-            size={28}
-            color="#000"
-          />
+          <MaterialIcons name="more-vert" size={28} color={darkMode ? theme.text : '#000'} />
         </View>
 
         {/* CHAT */}
-        <FlatList
-          data={messages}
-          keyExtractor={item => item.id}
-          renderItem={renderItem}
-          inverted
-          contentContainerStyle={{
-            paddingBottom: 20,
-          }}
-        />
+        {loading ? (
+          <ActivityIndicator size="large" color="#6D4D35" style={{ flex: 1 }} />
+        ) : (
+          <FlatList
+            data={messages}
+            keyExtractor={(item) => item.id}
+            renderItem={renderItem}
+            inverted
+            contentContainerStyle={{ paddingBottom: 20 }}
+          />
+        )}
 
         {/* INPUT BAR */}
         <View style={styles.bottomBar}>
-          <View
-            style={styles.inputContainer}>
-
+          <View style={[styles.inputContainer, darkMode && { backgroundColor: theme.card }]}>
             <TextInput
               placeholder="Message"
-              style={styles.input}
+              placeholderTextColor={darkMode ? theme.subText : '#999'}
+              style={[styles.input, darkMode && { color: theme.text }]}
               value={message}
               onChangeText={setMessage}
-              onSubmitEditing={
-                sendMessage
-              }
+              onSubmitEditing={sendMessage}
               returnKeyType="send"
             />
 
-            {/* ATTACH IMAGE */}
-            <TouchableOpacity
-              onPress={openImagePicker}>
-              <Ionicons
-                name="attach"
-                size={24}
-                color="#555"
-              />
+            <TouchableOpacity onPress={openImagePicker}>
+              <Ionicons name="attach" size={24} color={darkMode ? theme.subText : '#555'} />
             </TouchableOpacity>
 
-            {/* CAMERA */}
-            <TouchableOpacity
-              onPress={openImagePicker}>
+            <TouchableOpacity onPress={openImagePicker}>
               <Ionicons
                 name="camera-outline"
                 size={24}
-                color="#555"
-                style={{
-                  marginLeft: 10,
-                }}
+                color={darkMode ? theme.subText : '#555'}
+                style={{ marginLeft: 10 }}
               />
             </TouchableOpacity>
           </View>
 
-          {/* SEND BUTTON */}
           <TouchableOpacity
-            style={styles.sendBtn}
-            onPress={sendMessage}>
-            <Ionicons
-              name="send"
-              size={22}
-              color="#fff"
-            />
+            style={[styles.sendBtn, sending && { opacity: 0.6 }]}
+            onPress={sendMessage}
+            disabled={sending}>
+            {sending ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Ionicons name="send" size={22} color="#fff" />
+            )}
           </TouchableOpacity>
         </View>
       </ImageBackground>
@@ -236,68 +361,35 @@ const MessageScreen = ({navigation, route}) => {
 export default MessageScreen;
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
 
   header: {
     height: 85,
     backgroundColor: '#fff',
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
     paddingTop: 20,
   },
 
-  profile: {
-    width: 45,
-    height: 45,
-    borderRadius: 25,
-    marginLeft: 10,
-  },
+  profile: { width: 45, height: 45, borderRadius: 25, marginLeft: 10 },
 
-  userName: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginLeft: 12,
-    flex: 1,
-  },
+  userName: { fontSize: 20, fontWeight: '600', marginLeft: 12, flex: 1 },
 
-  messageContainer: {
-    maxWidth: '75%',
-    padding: 10,
-    borderRadius: 12,
-    margin: 8,
-  },
+  messageContainer: { maxWidth: '75%', padding: 10, borderRadius: 12, margin: 8 },
 
-  myMessage: {
-    backgroundColor: '#DCF8C5',
-    alignSelf: 'flex-end',
-  },
+  myMessage: { backgroundColor: '#DCF8C5', alignSelf: 'flex-end' },
 
-  otherMessage: {
-    backgroundColor: '#fff',
-    alignSelf: 'flex-start',
-  },
+  otherMessage: { backgroundColor: '#fff', alignSelf: 'flex-start' },
 
-  messageText: {
-    fontSize: 16,
-    color: '#000',
-  },
+  messageText: { fontSize: 16, color: '#000' },
 
-  chatImage: {
-    width: 200,
-    height: 200,
-    borderRadius: 15,
-    resizeMode: 'cover',
-  },
+  chatImage: { width: 200, height: 200, borderRadius: 15, resizeMode: 'cover' },
 
-  time: {
-    fontSize: 10,
-    color: '#666',
-    marginTop: 5,
-    alignSelf: 'flex-end',
-  },
+  metaRow: { flexDirection: 'row', alignSelf: 'flex-end', alignItems: 'center' },
+
+  time: { fontSize: 10, color: '#666', marginTop: 5 },
 
   bottomBar: {
     flexDirection: 'row',
@@ -316,10 +408,7 @@ const styles = StyleSheet.create({
     height: 55,
   },
 
-  input: {
-    flex: 1,
-    fontSize: 16,
-  },
+  input: { flex: 1, fontSize: 16 },
 
   sendBtn: {
     width: 50,

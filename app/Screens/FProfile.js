@@ -1,14 +1,6 @@
 import React from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  SafeAreaView,
-  Image,
-  FlatList,
-  ScrollView,
-} from "react-native";
+import { View, StyleSheet, TouchableOpacity, SafeAreaView, Image, FlatList, ScrollView } from 'react-native';
+import Text from './ThemedText';
 
 import {
   Ionicons,
@@ -17,9 +9,11 @@ import {
 } from "@expo/vector-icons";
 import { useDispatch } from 'react-redux';
 import { supabase } from '../../Supabase';
-import { clearSession } from '../redux/Slices/HomeDataSlice';
+import { clearSession } from '../../redux/Slices/HomeDataSlice';
+import { useTheme } from "../Theme/ThemeProvider";
 
 export default function FProfile({ navigation }) {
+  const { theme, darkMode } = useTheme();
   const dispatch = useDispatch();
 
   const handleLogout = async () => {
@@ -49,14 +43,7 @@ export default function FProfile({ navigation }) {
       color: "#666",
       screen: "Projects",
     },
-    {
-      id: "5",
-      title: "Project Requests",
-      icon: "mail-outline",
-      color: "#666",
-      badge: "3",
-      screen: "ProjectRequest",
-    },
+    
     {
       id: "6",
       title: "Earning",
@@ -76,14 +63,14 @@ export default function FProfile({ navigation }) {
 
   const renderItem = ({ item }) => (
     <TouchableOpacity
-      style={styles.menuItem}
+      style={[styles.menuItem, darkMode && { borderBottomColor: theme.border }]}
       onPress={() => navigation.navigate(item.screen)}>
       <View style={styles.leftSide}>
 
         <Ionicons
           name={item.icon}
           size={22}
-          color={item.color} />
+          color={darkMode ? theme.subText : item.color} />
 
         <Text
           style={[
@@ -111,14 +98,14 @@ export default function FProfile({ navigation }) {
         <Feather
           name="chevron-right"
           size={20}
-          color="#999"/>
+          color={darkMode ? theme.subText : "#999"}/>
 
       </View>
     </TouchableOpacity>
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
 
       {/* HEADER */}
       <View style={styles.header}>
@@ -134,7 +121,7 @@ export default function FProfile({ navigation }) {
       >
 
         {/* PROFILE CARD */}
-        <View style={styles.profileCard}>
+        <View style={[styles.profileCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
 
           <Image
             source={{
@@ -158,7 +145,7 @@ export default function FProfile({ navigation }) {
         </View>
 
         {/* MENU */}
-        <View style={styles.menuContainer}>
+        <View style={[styles.menuContainer, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
 
           <FlatList
             data={menu}
@@ -170,7 +157,7 @@ export default function FProfile({ navigation }) {
         </View>
 
         {/* LOGOUT */}
-        <TouchableOpacity style={styles.logout} onPress={handleLogout}>
+        <TouchableOpacity style={[styles.logout, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]} onPress={handleLogout}>
 
           <MaterialIcons
             name="logout"
@@ -199,7 +186,8 @@ const styles = StyleSheet.create({
   profileCard: {
     backgroundColor: "#7A5134",
     marginHorizontal: 15,
-    marginTop: 20,
+    marginTop: 40,
+    height: 120,
     borderRadius: 25,
     padding: 20,
     flexDirection: "row",
@@ -238,6 +226,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingVertical: 5,
     elevation: 3,
+    borderWidth: 1,
+    borderColor: "transparent",
   },
 
   menuItem: {
@@ -293,6 +283,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 20,
     elevation: 3,
+    borderWidth: 1,
+    borderColor: "transparent",
   },
 
   logoutText: {

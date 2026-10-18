@@ -1,7 +1,6 @@
-import React, {useState} from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   SafeAreaView,
   TextInput,
@@ -9,175 +8,283 @@ import {
   FlatList,
   Image,
   StatusBar,
+  ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
+import Text from './ThemedText';
+import { MaterialCommunityIcons as Icon, Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../Theme/ThemeProvider';
+import { supabase } from '../../Supabase';
 
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import Ionicons from 'react-native-vector-icons/Ionicons';
+const DEFAULT_AVATAR = 'https://cdn-icons-png.flaticon.com/512/149/149071.png';
 
-const chats = [
-  {
-    id: '1',
-    name: 'Nihan',
-    message: 'Photo',
-    time: '5/16/26',
-    image:
-      'https://images.unsplash.com/photo-1494790108377-be9c29b29330?q=80&w=400',
-    unread: 0,
-    tick: true,
-  },
-  {
-    id: '2',
-    name: 'Maryam Artitact',
-    message: 'Assalam o Alaikum?',
-    time: '9:32 PM',
-    image:
-      'https://cdn-icons-png.flaticon.com/512/149/149071.png',
-    unread: 0,
-    tick: false,
-  },
-  {
-    id: '3',
-    name: 'M. Faizan',
-    message: 'allhumdulliha sb thk thak hai or...',
-    time: '9:05 PM',
-    image:
-      'https://images.unsplash.com/photo-1517841905240-472988babdf9?q=80&w=400',
-    unread: 1,
-    tick: true,
-  },
-  {
-    id: '4',
-    name: 'Abdul Hannan Architect',
-    message: 'Me: Alhumdulillah 💞',
-    time: '8:28 PM',
-    image:
-      'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=400',
-    unread: 0,
-    tick: false,
-  },
-  {
-    id: '5',
-    name: 'Mahoor',
-    message: '👏',
-    time: '8:27 PM',
-    image:
-      'https://images.unsplash.com/photo-1438761681033-6461ffad8d80?q=80&w=400',
-    unread: 0,
-    tick: true,
-  },
-  {
-    id: '6',
-    name: 'M.Hanzala Architect',
-    message: 'Me: Alhumdulillah 💞',
-    time: '8:28 PM',
-    image:
-      'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=400',
-    unread: 0,
-    tick: false,
-  },
-  {
-    id: '7',
-    name: 'Abdul Mannan',
-    message: 'Me: Alhumdulillah 💞',
-    time: '8:28 PM',
-    image:
-      'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?q=80&w=400',
-    unread: 0,
-    tick: false,
-  },
-];
+const formatTime = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  const y = new Date();
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { day: '2-digit', month: '2-digit', year: '2-digit' });
+};
 
-const Chat = ({navigation}) => {
+const Chat = ({ navigation }) => {
+  const { theme, darkMode } = useTheme();
+  const [me, setMe] = useState(null);
+  const [chats, setChats] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [showUnread, setShowUnread] = useState(false);
+  const [search, setSearch] = useState('');
 
-  const sortedChats = [...chats].sort((a, b) => {
-    if (showUnread) {
-      return b.unread - a.unread;
+  // current user
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      const uid = data?.user?.id || null;
+      setMe(uid);
+      if (!uid) setLoading(false);
+    });
+  }, []);
+
+  const loadChats = useCallback(async () => {
+    if (!me) return;
+
+    // 1) meri conversations
+    const { data: convs, error } = await supabase
+      .from('conversations')
+      .select('id, user1, user2, created_at')
+      .or(`user1.eq.${me},user2.eq.${me}`);
+
+    if (error || !convs?.length) {
+      setChats([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
     }
-    return 0;
-  });
 
-  const ChatItem = ({item}) => {
-    return (
-      <TouchableOpacity
-        style={styles.chatContainer}
-        activeOpacity={0.8}
-        onPress={() =>
-          navigation.navigate('MessageScreen', {
-            userName: item.name,
-          })
-        }>
+    const convIds = convs.map((c) => c.id);
+    const otherIds = convs.map((c) => (c.user1 === me ? c.user2 : c.user1));
 
-        <Image
-          source={{uri: item.image}}
-          style={styles.profileImage}
-        />
+    // 2) doosre users ke profiles + sab messages
+    const [
+      { data: publicProfiles },
+      { data: availableArchitects },
+      { data: usersData },
+      { data: profilesData },
+      { data: msgs },
+    ] = await Promise.all([
+      supabase.from('public_profile').select('id, display_name, profile_image_url').in('id', otherIds),
+      supabase.from('available_architects').select('id, display_name, profile_image_url').in('id', otherIds),
+      supabase.from('users').select('id, full_name, surname').in('id', otherIds), // NEW: client + architect dono
+      supabase.from('profiles').select('id, name, avatar_url').in('id', otherIds), // NEW: avatar fallback
+      supabase
+        .from('messages')
+        .select('id, conversation_id, sender_id, content, image_url, is_read, created_at')
+        .in('conversation_id', convIds)
+        .order('created_at', { ascending: false }),
+    ]);
 
-        <View style={styles.chatMiddle}>
-          <Text style={styles.name}>{item.name}</Text>
+    const publicProfileMap = {};
+    (publicProfiles || []).forEach((p) => (publicProfileMap[p.id] = p));
+    const availableArchitectMap = {};
+    (availableArchitects || []).forEach((p) => (availableArchitectMap[p.id] = p));
+    const usersMap = {};
+    (usersData || []).forEach((u) => (usersMap[u.id] = u));
+    const profilesMap = {};
+    (profilesData || []).forEach((p) => (profilesMap[p.id] = p));
 
-          <View style={styles.messageRow}>
-            {item.tick && (
-              <Ionicons
-                name="checkmark-done"
-                size={18}
-                color="#8d603d"
-                style={{marginRight: 4}}
-              />
-            )}
+    const lastMap = {};
+    const unreadMap = {};
+    (msgs || []).forEach((m) => {
+      if (!lastMap[m.conversation_id]) lastMap[m.conversation_id] = m; // sorted desc
+      if (m.sender_id !== me && !m.is_read) {
+        unreadMap[m.conversation_id] = (unreadMap[m.conversation_id] || 0) + 1;
+      }
+    });
 
-            <Text
-              style={styles.message}
-              numberOfLines={1}>
-              {item.message}
-            </Text>
-          </View>
-        </View>
+    const list = convs.map((c) => {
+      const otherId = c.user1 === me ? c.user2 : c.user1;
+      const last = lastMap[c.id];
+      const publicProfile = publicProfileMap[otherId];
+      const availableArchitect = availableArchitectMap[otherId];
+      const u = usersMap[otherId];
+      const prof = profilesMap[otherId];
 
-        <View style={styles.chatCheck}>
-          <Text
-            style={[
-              styles.time,
-              item.unread > 0 && {
-                color: '#7491b3',
-                fontWeight: 'bold',
-              },
-            ]}>
-            {item.time}
-          </Text>
+      const usersName = [u?.full_name, u?.surname].filter(Boolean).join(' ');
+      const profilesName = prof?.name && prof.name !== 'User' ? prof.name : '';
 
-          {item.unread > 0 && (
-            <View style={styles.unreadBadge}>
-              <Text style={styles.unreadText}>
-                {item.unread}
-              </Text>
-            </View>
+      let text = 'Say hello 👋';
+      if (last) {
+        text = last.image_url && !last.content ? 'Photo' : last.content;
+        if (last.sender_id === me) text = 'Me: ' + text;
+      }
+      return {
+        id: c.id,
+        otherId,
+        name:
+          publicProfile?.display_name ||
+          usersName ||
+          availableArchitect?.display_name ||
+          profilesName ||
+          'User',
+        image:
+          publicProfile?.profile_image_url ||
+          availableArchitect?.profile_image_url ||
+          prof?.avatar_url ||
+          DEFAULT_AVATAR,
+        message: text,
+        time: formatTime(last?.created_at || c.created_at),
+        sortTime: new Date(last?.created_at || c.created_at).getTime(),
+        unread: unreadMap[c.id] || 0,
+        tick: !!last && last.sender_id === me, // maine bheja
+        read: !!last?.is_read,
+      };
+    });
+
+    list.sort((a, b) => b.sortTime - a.sortTime);
+    setChats(list);
+    setLoading(false);
+    setRefreshing(false);
+  }, [me]);
+
+  useEffect(() => {
+    loadChats();
+  }, [loadChats]);
+
+  // realtime: koi bhi naya/updated message aaye to list refresh
+  useEffect(() => {
+    if (!me) return;
+    const channel = supabase
+      .channel('chat-list-' + me)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => loadChats())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversations' }, () => loadChats())
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [me, loadChats]);
+
+  // refresh jab screen wapas focus ho
+  useEffect(() => {
+    const unsub = navigation?.addListener?.('focus', loadChats);
+    return unsub;
+  }, [navigation, loadChats]);
+
+  const totalUnread = useMemo(() => chats.filter((c) => c.unread > 0).length, [chats]);
+
+  const visibleChats = useMemo(() => {
+    let list = chats;
+    if (showUnread) list = list.filter((c) => c.unread > 0);
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      list = list.filter(
+        (c) => c.name.toLowerCase().includes(q) || (c.message || '').toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [chats, showUnread, search]);
+
+  const ChatItem = ({ item }) => (
+    <TouchableOpacity
+      style={[
+        styles.chatContainer,
+        darkMode && { backgroundColor: theme.card, borderColor: theme.border },
+      ]}
+      activeOpacity={0.8}
+      onPress={() =>
+        navigation.navigate('MessageScreen', {
+          conversationId: item.id,
+          otherUserId: item.otherId,
+          userName: item.name,
+          userAvatar: item.image,
+        })
+      }>
+      <Image source={{ uri: item.image }} style={styles.profileImage} />
+
+      <View style={styles.chatMiddle}>
+        <Text style={[styles.name, darkMode && { color: theme.text }]}>{item.name}</Text>
+
+        <View style={styles.messageRow}>
+          {item.tick && (
+            <Ionicons
+              name="checkmark-done"
+              size={18}
+              color={item.read ? '#34B7F1' : '#8d603d'}
+              style={{ marginRight: 4 }}
+            />
           )}
+          <Text
+            style={[styles.message, darkMode && { color: theme.text }]}
+            numberOfLines={1}>
+            {item.message}
+          </Text>
         </View>
-      </TouchableOpacity>
-    );
-  };
+      </View>
+
+      <View style={styles.chatCheck}>
+        <Text
+          style={[
+            styles.time,
+            darkMode && { color: theme.text },
+            item.unread > 0 && {
+              color: darkMode ? '#D3D8E0' : '#7491b3',
+              fontWeight: 'bold',
+            },
+          ]}>
+          {item.time}
+        </Text>
+
+        {item.unread > 0 && (
+          <View style={styles.unreadBadge}>
+            <Text style={styles.unreadText}>{item.unread}</Text>
+          </View>
+        )}
+      </View>
+    </TouchableOpacity>
+  );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView
+      style={[styles.container, { backgroundColor: darkMode ? theme.background : '#fff' }]}>
       <StatusBar
-        backgroundColor="#fff"
-        barStyle="dark-content"
+        backgroundColor={darkMode ? theme.background : '#fff'}
+        barStyle={darkMode ? 'light-content' : 'dark-content'}
       />
 
-      {/* Search */}
-      <View style={styles.searchContainer}>
-        <Icon
-          name="magnify"
-          size={28}
-          color="#666"
-        />
+      <View style={styles.headerRow}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Home')}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="arrow-back" size={23} color={darkMode ? theme.text : '#493628'} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, darkMode && { color: theme.text }]}>Messages</Text>
+      </View>
 
+      {/* Search */}
+      <View
+        style={[
+          styles.searchContainer,
+          darkMode && { backgroundColor: theme.card, borderColor: theme.border },
+        ]}>
+        <Icon name="magnify" size={28} color={darkMode ? theme.subText : '#666'} />
         <TextInput
           placeholder="Ask or Search"
-          placeholderTextColor="#666"
-          style={styles.input}
+          placeholderTextColor={darkMode ? theme.subText : '#666'}
+          style={[styles.input, darkMode && { color: theme.text }]}
+          value={search}
+          onChangeText={setSearch}
         />
+        {search.length > 0 && (
+          <TouchableOpacity onPress={() => setSearch('')}>
+            <Icon name="close" size={22} color={darkMode ? theme.subText : '#666'} />
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Tabs */}
@@ -185,15 +292,15 @@ const Chat = ({navigation}) => {
         <TouchableOpacity
           style={
             !showUnread
-              ? styles.activeTab
-              : styles.tab
+              ? [styles.activeTab, darkMode && { backgroundColor: theme.card }]
+              : [styles.tab, darkMode && { borderColor: theme.border }]
           }
           onPress={() => setShowUnread(false)}>
           <Text
             style={
               !showUnread
-                ? styles.activeTabText
-                : styles.tabText
+                ? [styles.activeTabText, darkMode && { color: theme.text }]
+                : [styles.tabText, darkMode && { color: theme.text }]
             }>
             All
           </Text>
@@ -202,39 +309,59 @@ const Chat = ({navigation}) => {
         <TouchableOpacity
           style={
             showUnread
-              ? styles.activeTab
-              : styles.tab
+              ? [styles.activeTab, darkMode && { backgroundColor: theme.card }]
+              : [styles.tab, darkMode && { borderColor: theme.border }]
           }
           onPress={() => setShowUnread(true)}>
           <Text
             style={
               showUnread
-                ? styles.activeTabText
-                : styles.tabText
+                ? [styles.activeTabText, darkMode && { color: theme.text }]
+                : [styles.tabText, darkMode && { color: theme.text }]
             }>
-            Unread 3
+            Unread {totalUnread}
           </Text>
         </TouchableOpacity>
       </View>
 
       {/* Chat List */}
-      <FlatList
-        data={sortedChats}
-        keyExtractor={item => item.id}
-        renderItem={({item}) => (
-          <ChatItem item={item} />
-        )}
-        showsVerticalScrollIndicator={false}
-      />
+      {loading ? (
+        <ActivityIndicator size="large" color="#6D4D35" style={{ marginTop: 40 }} />
+      ) : (
+        <FlatList
+          data={visibleChats}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => <ChatItem item={item} />}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadChats();
+              }}
+            />
+          }
+          ListEmptyComponent={
+            <Text
+              style={{
+                textAlign: 'center',
+                marginTop: 40,
+                fontSize: 16,
+                color: darkMode ? theme.subText : '#888',
+              }}>
+              {showUnread ? 'No unread chats' : 'No conversations yet'}
+            </Text>
+          }
+        />
+      )}
 
       {/* Floating Button */}
       <TouchableOpacity
-        style={styles.floatingButton}>
-        <Icon
-          name="message-plus"
-          size={28}
-          color="#fff"
-        />
+        style={styles.floatingButton}
+        onPress={() => navigation.navigate('Architects')} // <-- apni architects list screen ka naam
+      >
+        <Icon name="message-plus" size={28} color="#fff" />
       </TouchableOpacity>
     </SafeAreaView>
   );
@@ -243,9 +370,27 @@ const Chat = ({navigation}) => {
 export default Chat;
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
+  container: { flex: 1, backgroundColor: '#fff' },
+
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+    marginHorizontal: 16,
+  },
+
+  backButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+  },
+
+  headerTitle: {
+    marginLeft: 6,
+    color: '#493628',
+    fontSize: 18,
+    fontWeight: '700',
   },
 
   searchContainer: {
@@ -259,18 +404,9 @@ const styles = StyleSheet.create({
     height: 55,
   },
 
-  input: {
-    flex: 1,
-    marginLeft: 10,
-    fontSize: 18,
-    color: '#000',
-  },
+  input: { flex: 1, marginLeft: 10, fontSize: 18, color: '#000' },
 
-  tabsContainer: {
-    flexDirection: 'row',
-    paddingHorizontal: 15,
-    marginTop: 18,
-  },
+  tabsContainer: { flexDirection: 'row', paddingHorizontal: 15, marginTop: 18 },
 
   activeTab: {
     backgroundColor: '#e0ba87',
@@ -280,11 +416,7 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
 
-  activeTabText: {
-    color: '#6D4D35',
-    fontWeight: 'bold',
-    fontSize: 17,
-  },
+  activeTabText: { color: '#6D4D35', fontWeight: 'bold', fontSize: 17 },
 
   tab: {
     borderWidth: 1,
@@ -295,58 +427,31 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
 
-  tabText: {
-    color: '#555',
-    fontSize: 17,
-    fontWeight: '600',
-  },
+  tabText: { color: '#555', fontSize: 17, fontWeight: '600' },
 
   chatContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 14,
+    borderRadius: 14,
+    marginHorizontal: 12,
+    marginVertical: 4,
   },
 
-  profileImage: {
-    width: 65,
-    height: 65,
-    borderRadius: 35,
-  },
+  profileImage: { width: 65, height: 65, borderRadius: 35 },
 
-  chatMiddle: {
-    flex: 1,
-    marginLeft: 14,
-  },
+  chatMiddle: { flex: 1, marginLeft: 14 },
 
-  name: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#000',
-  },
+  name: { fontSize: 20, fontWeight: 'bold', color: '#000' },
 
-  messageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
+  messageRow: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
 
-  message: {
-    fontSize: 17,
-    color: '#666',
-    flex: 1,
-  },
+  message: { fontSize: 17, color: '#666', flex: 1 },
 
-  chatCheck: {
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    height: 55,
-  },
+  chatCheck: { alignItems: 'flex-end', justifyContent: 'space-between', height: 55 },
 
-  time: {
-    fontSize: 16,
-    color: '#666',
-  },
+  time: { fontSize: 16, color: '#666' },
 
   unreadBadge: {
     backgroundColor: '#6D4D35',
@@ -357,10 +462,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
 
-  unreadText: {
-    color: '#fff',
-    fontWeight: 'bold',
-  },
+  unreadText: { color: '#fff', fontWeight: 'bold' },
 
   floatingButton: {
     position: 'absolute',

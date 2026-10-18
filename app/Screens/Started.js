@@ -1,13 +1,6 @@
 import React from 'react';
-import {
-  View,
-  Dimensions,
-  ImageBackground,
-  Image,
-  TouchableOpacity,
-  Text,
-  StyleSheet,
-} from 'react-native';
+import { View, Dimensions, ImageBackground, Image, TouchableOpacity, StyleSheet } from 'react-native';
+import Text from './ThemedText';
 
 const { width, height } = Dimensions.get('window');
 
@@ -32,7 +25,7 @@ const Started = ({ navigation }) => {
 
           {/* Button */}
           <TouchableOpacity
-            onPress={() => navigation.navigate('Login')}
+            onPress={() => navigation.navigate('SelectID')}
             style={styles.button}
           >
             <Text style={styles.buttonText}>
