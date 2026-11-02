@@ -31,13 +31,19 @@ const MAX_PROJECT_IMAGES = 10;
 
 // Purana data (image_url) aur naya data (images[]) dono ko ek shape mein lao
 const normalizeProject = (item) => {
-  if (typeof item === "string") return { title: item, description: "", images: [] };
+  if (typeof item === "string") return { title: item, description: "", location: "", area_size: "", images: [] };
   const images = Array.isArray(item?.images) && item.images.length
     ? item.images
     : item?.image_url
       ? [item.image_url]
       : [];
-  return { title: item?.title || "", description: item?.description || "", images };
+  return {
+    title: item?.title || "",
+    description: item?.description || "",
+    location: item?.location || "",
+    area_size: item?.area_size || item?.areaSize || "",
+    images,
+  };
 };
 
 const EMPTY_STATUS = {
@@ -247,6 +253,8 @@ export default function MyProfile({ navigation }) {
         projects.push({
           title: item.title.trim(),
           description: item.description?.trim() || "",
+          location: item.location?.trim() || "",
+          area_size: item.area_size?.trim() || "",
           image_url: urls[0] || "", // purane code ke liye pehli image
           images: urls,
         });
@@ -424,7 +432,7 @@ export default function MyProfile({ navigation }) {
         <View style={[styles.section, { backgroundColor: theme.card }]}>
           <View style={styles.sectionHeading}>
             <View><Text style={styles.sectionTitle}>Portfolio projects</Text><Text style={[styles.sectionHint, { color: theme.subText }]}>Shown on your public profile</Text></View>
-            <TouchableOpacity style={styles.addButton} onPress={() => setPortfolioItems((items) => [...items, { title: "", description: "", images: [] }])}>
+            <TouchableOpacity style={styles.addButton} onPress={() => setPortfolioItems((items) => [...items, { title: "", description: "", location: "", area_size: "", images: [] }])}>
               <Ionicons name="add" size={18} color="#FFFFFF" /><Text style={styles.addButtonText}>Add</Text>
             </TouchableOpacity>
           </View>
@@ -437,6 +445,8 @@ export default function MyProfile({ navigation }) {
                 </TouchableOpacity>
               </View>
               <Field label="Project name" value={item.title || ""} onChangeText={(value) => updateProject(index, { title: value })} fieldStyle={fieldStyle} />
+              <Field label="Project area / location" value={item.location || ""} onChangeText={(value) => updateProject(index, { location: value })} placeholder="e.g. DHA Phase 6, Lahore" fieldStyle={fieldStyle} />
+              <Field label="Area size" value={item.area_size || ""} onChangeText={(value) => updateProject(index, { area_size: value })} placeholder="e.g. 10 Marla or 1,000 sq ft" fieldStyle={fieldStyle} />
               <Field label="Description" value={item.description || ""} onChangeText={(value) => updateProject(index, { description: value })} multiline fieldStyle={fieldStyle} />
 
               <View style={styles.field}>

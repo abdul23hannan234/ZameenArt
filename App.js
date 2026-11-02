@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, StatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAudioPlayer } from 'expo-audio';
+import { Ionicons } from '@expo/vector-icons';
 import { Provider, useDispatch, useSelector } from 'react-redux';
 import { PersistGate } from 'redux-persist/integration/react';
 import { NavigationContainer } from '@react-navigation/native';
@@ -25,6 +27,7 @@ import Chat from './app/Screens/Chat';
 import Luxeruy from './app/Screens/Luxeruy';
 import History from './app/Screens/History';
 import AISearch from './app/Screens/AISearch';
+import GeneratedDesign from './app/Screens/GeneratedDesign';
 import NOtification from './app/Screens/NOtification';
 import Login from './app/Screens/Login';
 import Signup from './app/Screens/Signup';
@@ -42,6 +45,7 @@ import CNICimage from './app/Screens/CNICImage';
 import Portfolio from './app/Screens/Portfolio';
 import MyProfile from './app/Screens/MyProfile';
 import { configurePushNotifications, registerForPushNotificationsAsync } from './app/notifications/pushNotifications';
+import getNotificationCopy from './app/utils/notificationCopy';
 
 configurePushNotifications();
 
@@ -161,6 +165,7 @@ const UserStack = () => {
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }}>
       <Stack.Screen name="MainTab" component={MainTab} />
       <Stack.Screen name="AISearch" component={AISearch} />
+      <Stack.Screen name="GeneratedDesign" component={GeneratedDesign} />
       <Stack.Screen name="Projects" component={Projects} />
       <Stack.Screen name="FreelancerProfile" component={Freelancerprofile} />
       <Stack.Screen name="Request" component={Request} />
@@ -224,7 +229,211 @@ function AppNavigation() {
       <NavigationContainer theme={navigationTheme}>
         <RootNavigator />
       </NavigationContainer>
+      <NotificationBanner />
     </View>
+  );
+}
+
+function NotificationBanner() {
+  const user = useSelector((state) => state.home.user);
+  const { theme, notifications, muteMessages } = useTheme();
+  const [notification, setNotification] = useState(null);
+  const notificationBeat = useAudioPlayer(require('./assets/sounds/custom_sound.wav'));
+
+  const showPopup = (nextNotification) => {
+    setNotification(nextNotification);
+    notificationBeat.seekTo(0).then(() => notificationBeat.play()).catch((error) => {
+      console.warn('Could not play notification sound:', error.message);
+    });
+  };
+
+  useEffect(() => {
+    if (!user?.id || !notifications || Platform.OS === 'web') {
+      setNotification(null);
+      return undefined;
+    }
+
+    let notificationFallback;
+    let messageFallback;
+    let active = true;
+    const fallbackStartedAt = new Date().toISOString();
+    const seenNotificationIds = new Set();
+    const seenMessageIds = new Set();
+
+    const pollNotifications = async () => {
+      const { data, error } = await supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', user.id)
+        .gte('created_at', fallbackStartedAt)
+        .order('created_at', { ascending: true })
+        .limit(25);
+
+      if (!active || error) return;
+      (data || []).forEach((row) => {
+        if (seenNotificationIds.has(row.id)) return;
+        seenNotificationIds.add(row.id);
+        const copy = getNotificationCopy(row);
+        showPopup({
+          id: row.id || String(Date.now()),
+          kind: 'notification',
+          ...copy,
+        });
+      });
+    };
+
+    const pollMessages = async () => {
+      const { data, error } = await supabase
+        .from('messages')
+        .select('id, sender_id, content, image_url, created_at')
+        .neq('sender_id', user.id)
+        .gte('created_at', fallbackStartedAt)
+        .order('created_at', { ascending: true })
+        .limit(25);
+
+      if (!active || error) return;
+      (data || []).forEach((message) => {
+        if (seenMessageIds.has(message.id)) return;
+        seenMessageIds.add(message.id);
+        if (muteMessages) return;
+        showPopup({
+          id: `message-${message.id || Date.now()}`,
+          kind: 'chat',
+          title: 'New chat message',
+          body: message.content || (message.image_url ? 'Sent you a photo' : 'You received a new message.'),
+        });
+      });
+    };
+
+    const startNotificationFallback = () => {
+      if (!notificationFallback) {
+        notificationFallback = setInterval(pollNotifications, 30000);
+        pollNotifications();
+      }
+    };
+
+    const startMessageFallback = () => {
+      if (!messageFallback) {
+        messageFallback = setInterval(pollMessages, 30000);
+        pollMessages();
+      }
+    };
+
+    const notificationChannel = supabase
+      .channel(`app-notification-banner-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${user.id}`,
+        },
+        ({ new: row }) => {
+          if (row.id) seenNotificationIds.add(row.id);
+          const copy = getNotificationCopy(row);
+          showPopup({
+            id: row.id || String(Date.now()),
+            kind: 'notification',
+            ...copy,
+          });
+        }
+      )
+      .subscribe((status, error) => {
+        if (status === 'SUBSCRIBED') {
+          clearInterval(notificationFallback);
+          notificationFallback = undefined;
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          if (!/transport failure/i.test(error?.message || '')) {
+            console.warn('Notification banner realtime error:', error?.message || status);
+          }
+          startNotificationFallback();
+        }
+      });
+
+    const messageChannel = supabase
+      .channel(`app-message-banner-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+        },
+        ({ new: message }) => {
+          if (message.id) seenMessageIds.add(message.id);
+          if (message.sender_id === user.id || muteMessages) return;
+          showPopup({
+            id: `message-${message.id || Date.now()}`,
+            kind: 'chat',
+            title: 'New chat message',
+            body: message.content || (message.image_url ? 'Sent you a photo' : 'You received a new message.'),
+          });
+        }
+      )
+      .subscribe((status, error) => {
+        if (status === 'SUBSCRIBED') {
+          clearInterval(messageFallback);
+          messageFallback = undefined;
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          if (!/transport failure/i.test(error?.message || '')) {
+            console.warn('Chat banner realtime error:', error?.message || status);
+          }
+          startMessageFallback();
+        }
+      });
+
+    return () => {
+      active = false;
+      clearInterval(notificationFallback);
+      clearInterval(messageFallback);
+      supabase.removeChannel(notificationChannel);
+      supabase.removeChannel(messageChannel);
+    };
+  }, [user?.id, notifications, muteMessages]);
+
+  useEffect(() => {
+    if (!notification) return undefined;
+    const timeout = setTimeout(() => setNotification(null), 60000);
+    return () => clearTimeout(timeout);
+  }, [notification]);
+
+  if (!notification) return null;
+
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={`${notification.title}. ${notification.body}`}
+      activeOpacity={0.9}
+      onPress={() => setNotification(null)}
+      style={[
+        styles.notificationBanner,
+        {
+          top: (Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 48) + 8,
+          backgroundColor: theme.card,
+          borderColor: theme.border,
+        },
+      ]}
+    >
+      <View style={styles.notificationBannerIcon}>
+        <Ionicons
+          name={notification.kind === 'chat' ? 'chatbubble' : 'notifications'}
+          size={19}
+          color="#FFFFFF"
+        />
+      </View>
+      <View style={styles.notificationBannerContent}>
+        <Text numberOfLines={1} style={[styles.notificationBannerTitle, { color: theme.text }]}>
+          {notification.title}
+        </Text>
+        {!!notification.body && (
+          <Text numberOfLines={2} style={[styles.notificationBannerBody, { color: theme.subText || theme.text }]}>
+            {notification.body}
+          </Text>
+        )}
+      </View>
+      <Ionicons name="close" size={18} color={theme.subText || theme.text} />
+    </TouchableOpacity>
   );
 }
 
@@ -232,9 +441,51 @@ const styles = StyleSheet.create({
   appFrame: {
     flex: 1,
     width: '100%',
-    maxWidth: Platform.OS === 'web' ? 480 : undefined,
+    // Mobile keeps the full viewport; tablets can use their wider layout instead
+    // of being constrained to the old phone-sized web frame.
+    maxWidth: Platform.OS === 'web' ? 1200 : undefined,
     alignSelf: 'center',
     // dvh = asli visible height (mobile browser ki address bar ke saath bhi sahi)
     ...(Platform.OS === 'web' ? { height: '100dvh' } : null),
+  },
+  notificationBanner: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    minHeight: 68,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 12,
+    zIndex: 1000,
+  },
+  notificationBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#6D4D35',
+    marginRight: 11,
+  },
+  notificationBannerContent: {
+    flex: 1,
+    marginRight: 8,
+  },
+  notificationBannerTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 3,
+  },
+  notificationBannerBody: {
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

@@ -289,6 +289,9 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     color: "#222",
+    outlineStyle: "none",
+    outlineWidth: 0,
+    borderWidth: 0,
   },
 
   card: {

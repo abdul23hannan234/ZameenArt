@@ -14,6 +14,7 @@ import {
 import Text from './ThemedText';
 import { useTheme } from "../Theme/ThemeProvider";
 import { supabase } from '@/Supabase';
+import getNotificationCopy from '../utils/notificationCopy';
 
 // =========================================================
 // HELPERS: public.notifications row -> UI item
@@ -62,6 +63,7 @@ const formatBudgetPKR = (value) => {
 const mapRow = (row) => {
   const type = String(row.type || 'general').toLowerCase();
   const data = row.data || {};
+  const notificationCopy = getNotificationCopy(row);
 
   let icon = '✦';
   let color = BROWN;
@@ -83,8 +85,8 @@ const mapRow = (row) => {
     id: row.id,
     // tabs: Requests / Updates
     type: type.startsWith('request') ? 'Requests' : 'Updates',
-    title: row.title,
-    message: row.body || '',
+    title: notificationCopy.title,
+    message: notificationCopy.body,
     createdAt: row.created_at,
     time: timeAgo(row.created_at),
     icon,

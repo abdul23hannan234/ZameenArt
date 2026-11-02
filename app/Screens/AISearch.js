@@ -5,6 +5,7 @@ import Text from './ThemedText';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { supabase } from '@/Supabase';
 import { useTheme } from "../Theme/ThemeProvider";
+import { generateDesignImage } from '../utils/generateDesignImage';
 
 const AISearch = ({ navigation }) => {
   const { theme, darkMode } = useTheme();
@@ -63,9 +64,7 @@ const AISearch = ({ navigation }) => {
       : description.trim().split(/\s+/).length;
 
   // =========================================================
-  // GENERATE BUTTON - saves the house details into
-  // 'ai_generated_designs' table, then navigates to
-  // ProcessingScreen along with the new row's id.
+  // Save the form details, request an image from Gemini, then show the result.
   // =========================================================
 
   const handleGenerate = async () => {
@@ -114,7 +113,20 @@ const AISearch = ({ navigation }) => {
         return;
       }
 
-      navigation.navigate('ProcessingScreen', { designId: data.id });
+      const imageUri = await generateDesignImage({
+        description: description.trim(),
+        areaSize,
+        areaSq,
+        areaFt,
+        bedroom,
+        washroom,
+        kitchen,
+        lounge,
+        drawingRoom,
+        estimatedBudget,
+      });
+
+      navigation.navigate('GeneratedDesign', { designId: data.id, imageUri });
     } catch (error) {
       console.log('Generate Error:', error);
       Alert.alert('Error', error?.message || 'Unable to generate design. Please try again.');
@@ -1066,3 +1078,4 @@ const styles = StyleSheet.create({
   },
 
 });
+

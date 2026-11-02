@@ -4,7 +4,8 @@ import Text from './ThemedText';
 import { useTheme } from "../Theme/ThemeProvider";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from '@/Supabase';
-//import { Audio } from 'expo-av'; // NEW: sound
+import { playAlertSound } from "../utils/playAlertSound";
+import getNotificationCopy from "../utils/notificationCopy";
 
 // =========================================================
 // HELPERS: map a row of public.notifications to what the UI shows
@@ -71,6 +72,7 @@ const withUnit = (value, singular, plural) => {
 const mapRow = (row) => {
   const created = row.created_at ? new Date(row.created_at) : null;
   const data = row.data || {};
+  const notificationCopy = getNotificationCopy(row);
 
   return {
     id: row.id,
@@ -81,9 +83,9 @@ const mapRow = (row) => {
       ) ||
       !!(data.request_id || data.project_request_id),
     data,
-    title: row.title,
-    message: row.body || "",
-    detail: data.detail || row.body || "",
+    title: notificationCopy.title,
+    message: notificationCopy.body,
+    detail: notificationCopy.body || data.detail || "",
     from: data.from || "ZameenArt",
     project: data.project || data.project_type || "-",
     budget:
@@ -147,23 +149,7 @@ const Notifications = ({ navigation }) => {
 
   // NEW: play a sound when a new notification arrives
   const playNotificationSound = async () => {
-    try {
-      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
-
-      const { sound } = await Audio.Sound.createAsync(
-        require('../assets/sounds/notification.mp3') // apne path ke hisaab se change karo
-      );
-
-      sound.setOnPlaybackStatusUpdate((status) => {
-        if (status.didJustFinish) {
-          sound.unloadAsync();
-        }
-      });
-
-      await sound.playAsync();
-    } catch (err) {
-      console.log('Sound error:', err);
-    }
+    await playAlertSound();
   };
 
   // Load this user's notifications from Supabase
@@ -297,7 +283,27 @@ const Notifications = ({ navigation }) => {
       if (error) {
         console.log('Request load error:', error.message);
       } else if (data) {
-        setRequestRow(data);
+        let clientName = '';
+        if (data.client_id) {
+          const { data: clientProfile, error: clientProfileError } = await supabase
+            .from('users')
+            .select('full_name, surname')
+            .eq('id', data.client_id)
+            .maybeSingle();
+
+          if (clientProfileError) {
+            console.log('Client name load error:', clientProfileError.message);
+          } else {
+            clientName = [clientProfile?.full_name, clientProfile?.surname]
+              .filter(Boolean)
+              .join(' ');
+          }
+        }
+
+        setRequestRow({
+          ...data,
+          client_name: clientName || data.client_name || data.from || data.client,
+        });
         setRequestStatus(data.status);
       }
     }
@@ -435,7 +441,7 @@ const Notifications = ({ navigation }) => {
 
     return {
       ...d,
-      from: pick(d.from, r.client_name, r.from, r.client),
+      from: pick(r.client_name, r.from, r.client, d.from),
       location: pick(d.location, r.location, r.city),
       project_type: pick(d.project_type, r.project_type, r.type, r.service),
       plot_area: pick(d.plot_area, r.plot_area, r.plot_size),

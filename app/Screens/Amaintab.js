@@ -11,6 +11,7 @@ import Chat from "./Chat";
 import Projects from "./Projects";
 import Freelancer from "./Freelancer";
 import { useTheme } from "../Theme/ThemeProvider";
+import { useUnreadChatCount } from "../hooks/useUnreadChatCount";
 
 
 
@@ -19,6 +20,7 @@ const Tab = createBottomTabNavigator();
 
 const BottomTab = () => {
   const { theme, t } = useTheme();
+  const unreadChatCount = useUnreadChatCount();
   return (
     <Tab.Navigator
       initialRouteName="Freelancer"
@@ -54,6 +56,8 @@ const BottomTab = () => {
         component={Chat}
         options={{
           tabBarLabel: t("chat"),
+          tabBarBadge: unreadChatCount > 0 ? (unreadChatCount > 99 ? "99+" : unreadChatCount) : undefined,
+          tabBarBadgeStyle: { backgroundColor: "#6D4D35", color: "#FFFFFF" },
           tabBarIcon: ({ color, size }) => (
             <Entypo name="chat" size={size} color={color} />
           ),

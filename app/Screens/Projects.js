@@ -6,6 +6,7 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
+  Image,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
@@ -18,8 +19,6 @@ import { supabase } from '@/Supabase';
 // =========================================================
 // CONFIG (Freelancer.js wali config ke barabar rakhein)
 // =========================================================
-const CLIENT_TABLE = 'client_profile';
-const CLIENT_NAME_COLUMN = 'full_name';
 const REQUEST_CLIENT_FK = 'client_id';
 
 const NOTIF_TABLE = 'notifications';
@@ -36,6 +35,27 @@ const formatBudget = (amount) => {
   return `Rs. ${n.toLocaleString('en-US')}`;
 };
 
+const getProjectDeadline = (project) => {
+  const durationDays = Number.parseInt(project.deadline, 10);
+  const startDate = new Date(project.acceptedAt || project.createdAt);
+
+  if (!Number.isFinite(durationDays) || durationDays <= 0 || Number.isNaN(startDate.getTime())) {
+    return null;
+  }
+
+  const dueDate = new Date(startDate);
+  dueDate.setHours(0, 0, 0, 0);
+  dueDate.setDate(dueDate.getDate() + durationDays);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  return {
+    date: dueDate.toLocaleDateString(),
+    daysRemaining: Math.ceil((dueDate.getTime() - today.getTime()) / 86400000),
+  };
+};
+
 // DB status -> UI status
 const STATUS_LABEL = {
   pending: "Pending",
@@ -43,21 +63,35 @@ const STATUS_LABEL = {
   completed: "Completed",
 };
 
-const mapProject = (row, clientMap, progressMap) => {
-  const status = STATUS_LABEL[row._status] || "Pending";
+const mapProject = (row, clientMap, progressMap, imageMap) => {
   const rawProgress = Number(progressMap[String(row.id)]) || 0;
+  const status = row._status === "accepted" && rawProgress >= 100
+    ? "Completed"
+    : STATUS_LABEL[row._status] || "Pending";
+  const mappedClientName = clientMap[String(row[REQUEST_CLIENT_FK])];
+  const rowClientName = String(row.client_name || "").trim();
+  const clientName =
+    mappedClientName ||
+    (/^(client|a client|unknown)$/i.test(rowClientName) ? "" : rowClientName) ||
+    "Client";
 
   return {
     id: String(row.id),
+    clientId: row.client_id,
+    architectId: row.architect_id,
     // project type hi project ka title hai
     name: row.project_type || row.title || "Untitled Project",
-    client:
-      clientMap[String(row[REQUEST_CLIENT_FK])] || row.client_name || "Client",
+    client: clientName,
+    clientName,
     type: row.plot_size || row.location || "-",
     budget: formatBudget(row.budget),
     status,
+    deadline: row.deadline,
+    acceptedAt: row.accepted_at,
+    createdAt: row.created_at,
     progress:
       status === "Completed" ? 100 : status === "Pending" ? 0 : Math.min(100, rawProgress),
+    image: imageMap[String(row.id)] || row.image_url || row.image || null,
     sortDate: row._sortDate || row.created_at,
   };
 };
@@ -77,6 +111,7 @@ export default function Projects({ navigation }) {
   // DYNAMIC STATE
   // =====================================================
   const [projectsData, setProjectsData] = useState([]);
+  const [rejectedCount, setRejectedCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -90,6 +125,7 @@ export default function Projects({ navigation }) {
   const fetchProjects = useCallback(async () => {
     if (!userId) {
       setLoading(false);
+      setRejectedCount(0);
       return;
     }
 
@@ -104,10 +140,10 @@ export default function Projects({ navigation }) {
           .eq('architect_id', userId)
           .in('status', ['accepted', 'completed']),
 
-        // progress (tasks ke hisaab se)
+        // progress shared with the client project-tracking screen
         supabase
-          .from('architect_project_details')
-          .select('project_id, progress_percent')
+          .from('project_progress')
+          .select('project_id, progress_percent, photos, updates, task_images, state')
           .eq('architect_id', userId),
 
         // client ki bheji hui request notifications
@@ -123,11 +159,29 @@ export default function Projects({ navigation }) {
 
       if (ownRes.error) throw ownRes.error;
       if (progRes.error) console.log('Progress fetch error:', progRes.error.message);
+      if (rejRes.error) console.log('Rejected request count fetch error:', rejRes.error.message);
+      setRejectedCount((rejRes.data || []).length);
 
       // progress map
       const progressMap = {};
+      const imageMap = {};
       (progRes.data || []).forEach((p) => {
         progressMap[String(p.project_id)] = p.progress_percent;
+
+        const legacyState = p.state && typeof p.state === 'object' ? p.state : {};
+        const savedPhotos = Array.isArray(p.photos) && p.photos.length ? p.photos : (legacyState.photos || []);
+        const savedUpdates = Array.isArray(p.updates) && p.updates.length ? p.updates : (legacyState.updates || []);
+        const savedTaskImages = p.task_images && Object.keys(p.task_images).length
+          ? p.task_images
+          : (legacyState.task_images || legacyState.taskImages || {});
+        const photoUrl = savedPhotos
+          .map((photo) => typeof photo === 'string' ? photo : photo?.uri || photo?.image || photo?.image_url)
+          .find(Boolean);
+        const updateImageUrl = savedUpdates
+          .map((update) => update?.image || update?.image_url)
+          .find(Boolean);
+        const taskImageUrl = Object.values(savedTaskImages).find((url) => typeof url === 'string' && url);
+        imageMap[String(p.project_id)] = photoUrl || taskImageUrl || updateImageUrl || null;
       });
 
       // active + completed rows
@@ -167,28 +221,38 @@ export default function Projects({ navigation }) {
 
       const allRows = [...ownRows, ...pendingRows];
 
-      // client ke naam
+      // client ke naam: current account table, legacy client profile, then public profile
       const clientIds = [
         ...new Set(allRows.map((r) => r[REQUEST_CLIENT_FK]).filter(Boolean)),
       ];
       const clientMap = {};
       if (clientIds.length > 0) {
-        const { data: clients, error: clientError } = await supabase
-          .from(CLIENT_TABLE)
-          .select(`id, ${CLIENT_NAME_COLUMN}`)
-          .in('id', clientIds);
+        const [accountsResult, clientProfilesResult, profilesResult] = await Promise.all([
+          supabase.from('users').select('id, full_name, surname').in('id', clientIds),
+          supabase.from('client_profile').select('id, full_name').in('id', clientIds),
+          supabase.from('profiles').select('id, name').in('id', clientIds),
+        ]);
 
-        if (clientError) {
-          console.log('Client names fetch error:', clientError.message);
-        } else {
-          (clients || []).forEach((c) => {
-            clientMap[String(c.id)] = c[CLIENT_NAME_COLUMN];
+        [accountsResult.data, clientProfilesResult.data, profilesResult.data]
+          .filter(Boolean)
+          .flat()
+          .forEach((profile) => {
+            const name = [profile.full_name || profile.name, profile.surname]
+              .filter((part) => typeof part === 'string' && part.trim())
+              .join(' ')
+              .trim();
+            if (name && !clientMap[String(profile.id)]) {
+              clientMap[String(profile.id)] = name;
+            }
           });
-        }
+
+        [accountsResult, clientProfilesResult, profilesResult]
+          .filter((result) => result.error)
+          .forEach((result) => console.log('Client name source unavailable:', result.error.message));
       }
 
       const list = allRows
-        .map((row) => mapProject(row, clientMap, progressMap))
+        .map((row) => mapProject(row, clientMap, progressMap, imageMap))
         .sort((a, b) => new Date(b.sortDate) - new Date(a.sortDate));
 
       setProjectsData(list);
@@ -223,7 +287,10 @@ export default function Projects({ navigation }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'project_requests' }, () =>
         fetchProjects()
       )
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_tasks' }, () =>
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_progress' }, () =>
+        fetchProjects()
+      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rejected_requests' }, () =>
         fetchProjects()
       )
       .on(
@@ -351,6 +418,11 @@ export default function Projects({ navigation }) {
             </Text>
             <Text style={styles.summaryText}>Done</Text>
           </View>
+
+          <View style={[styles.summaryCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={styles.summaryNumber}>{rejectedCount}</Text>
+            <Text style={styles.rejectedSummaryText}>Rejected</Text>
+          </View>
         </View>
 
         {/* Tabs */}
@@ -410,12 +482,13 @@ export default function Projects({ navigation }) {
               
               {/* Card Top */}
               <View style={styles.cardTop}>
-                <View style={styles.projectIcon}>
-                  <Ionicons
-                    name="business-outline"
-                    size={25}
-                    color="#6D4D35"/>
-                </View>
+                {project.image ? (
+                  <Image source={{ uri: project.image }} style={styles.projectIcon} resizeMode="cover" />
+                ) : (
+                  <View style={styles.projectIcon}>
+                    <Ionicons name="business-outline" size={25} color="#6D4D35" />
+                  </View>
+                )}
 
                 <View style={styles.projectInfo}>
                   <Text style={styles.projectName}>
@@ -427,34 +500,46 @@ export default function Projects({ navigation }) {
                   </Text>
                 </View>
 
-                <View
-                  style={[
-                    styles.statusBadge,
-                    project.status === "Active"
-                      ? styles.activeBadge
-                      : project.status === "Pending"
-                      ? styles.pendingBadge
-                      : styles.completedBadge,]}   >
-                  <Ionicons
-                    name={getStatusIcon(project.status)}
-                    size={14}
-                    color={
-                      project.status === "Active"
-                        ? "#2E7D32"
-                        : project.status === "Pending"
-                        ? "#C77700"
-                        : "#315385"} />
-
-                  <Text
+                <View style={styles.statusColumn}>
+                  <View
                     style={[
-                      styles.statusText,
+                      styles.statusBadge,
                       project.status === "Active"
-                        ? styles.activeStatusText
+                        ? styles.activeBadge
                         : project.status === "Pending"
-                        ? styles.pendingStatusText
-                        : styles.completedStatusText,]} >
-                    {project.status}
-                  </Text>
+                        ? styles.pendingBadge
+                        : styles.completedBadge,]}   >
+                    <Ionicons
+                      name={getStatusIcon(project.status)}
+                      size={14}
+                      color={
+                        project.status === "Active"
+                          ? "#2E7D32"
+                          : project.status === "Pending"
+                          ? "#C77700"
+                          : "#315385"} />
+
+                    <Text
+                      style={[
+                        styles.statusText,
+                        project.status === "Active"
+                          ? styles.activeStatusText
+                          : project.status === "Pending"
+                          ? styles.pendingStatusText
+                          : styles.completedStatusText,]} >
+                      {project.status}
+                    </Text>
+                  </View>
+                  {project.status === "Active" && (() => {
+                    const deadline = getProjectDeadline(project);
+                    const urgent = deadline && deadline.daysRemaining <= 2;
+
+                    return (
+                      <Text style={[styles.deadlineText, urgent && styles.urgentDeadlineText]}>
+                        {deadline ? `Deadline: ${deadline.date}` : "Deadline: Not set"}
+                      </Text>
+                    );
+                  })()}
                 </View>
               </View>
 
@@ -601,6 +686,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
     marginLeft: 10,
     color: "#333",
+    outlineStyle: "none",
+    outlineWidth: 0,
+    borderWidth: 0,
   },
 
   summaryContainer: {
@@ -611,7 +699,7 @@ const styles = StyleSheet.create({
 
   summaryCard: {
     backgroundColor: "#FFFFFF",
-    width: "23%",
+    width: "18%",
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: "center",
@@ -626,6 +714,12 @@ const styles = StyleSheet.create({
 
   summaryText: {
     fontSize: 12,
+    color: "#777",
+    marginTop: 3,
+  },
+
+  rejectedSummaryText: {
+    fontSize: 10,
     color: "#777",
     marginTop: 3,
   },
@@ -696,6 +790,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 12,
+    overflow: "hidden",
     backgroundColor: "#EEF3F8",
     justifyContent: "center",
     alignItems: "center",
@@ -724,6 +819,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 5,
     borderRadius: 12,
+  },
+
+  statusColumn: {
+    alignItems: "flex-end",
+    marginLeft: 8,
+  },
+
+  deadlineText: {
+    marginTop: 5,
+    fontSize: 11,
+    color: "#777",
+    textAlign: "right",
+  },
+
+  urgentDeadlineText: {
+    color: "#D32F2F",
+    fontWeight: "700",
   },
 
   activeBadge: {

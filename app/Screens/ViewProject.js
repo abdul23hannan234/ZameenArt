@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -14,7 +14,8 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useSelector } from "react-redux";
+import { supabase } from "@/Supabase";
 
 const COLORS = {
   primary: "#6D4D35",
@@ -27,41 +28,37 @@ const COLORS = {
   lightBrown: "#F5EEE8",
   green: "#27845B",
   lightGreen: "#E7F5ED",
-  red: "#D93025",
-  lightRed: "#FDE8E7",
-  orange: "#B86E00",
-  lightOrange: "#FFF1D6",
 };
 
-const DEFAULT_TASKS = [
-  {
-    id: "1",
-    title: "2D Architectural Plan",
-    description: "Prepare and finalize the architectural floor plan.",
-    dueDate: "2026-10-20",
-    dueTime: "05:00 PM",
-    progress: 0,
-    done: false,
-  },
-  {
-    id: "2",
-    title: "3D Exterior Design",
-    description: "Complete the exterior design and front elevation.",
-    dueDate: "2026-10-25",
-    dueTime: "06:00 PM",
-    progress: 0,
-    done: false,
-  },
-  {
-    id: "3",
-    title: "3D Interior Design",
-    description: "Prepare the interior design and room visualization.",
-    dueDate: "2026-10-30",
-    dueTime: "05:00 PM",
-    progress: 0,
-    done: false,
-  },
+const EMPTY_PROJECT = {};
+
+const SAMPLE_TASK_TITLES = [
+  "2D Architectural Plan",
+  "3D Exterior Design",
+  "3D Interior Design",
 ];
+
+const normalizeProjectTasks = (incomingTasks) => {
+  if (!Array.isArray(incomingTasks) || incomingTasks.length === 0) return [];
+
+  // Remove the old shared demo tasks saved by earlier versions of this screen.
+  const isOldSampleTasks = incomingTasks.length === SAMPLE_TASK_TITLES.length &&
+    incomingTasks.every((task, index) => task.title === SAMPLE_TASK_TITLES[index]);
+  if (isOldSampleTasks) return [];
+
+  return incomingTasks.map((task, index) => {
+    const progress = Math.min(100, Math.max(0, Number(task.progress) || 0));
+    return {
+      id: String(task.id ?? index + 1),
+      title: task.title || task.name || `Task ${index + 1}`,
+      description: task.description || "Complete the assigned task.",
+      dueDate: task.dueDate || task.deadline || "Not set",
+      dueTime: task.dueTime || "Not set",
+      progress,
+      done: Boolean(task.done) || progress >= 100,
+    };
+  });
+};
 
 const getCurrentDateTime = () => {
   return new Date().toLocaleString("en-PK", {
@@ -74,125 +71,73 @@ const getCurrentDateTime = () => {
   });
 };
 
-const getDeadlineStatus = (dueDate, dueTime, done, now = Date.now()) => {
-  if (done) {
-    return {
-      label: "COMPLETED",
-      message: "This task has been completed.",
-      color: COLORS.green,
-      background: COLORS.lightGreen,
-      icon: "checkmark-circle",
-    };
+const persistProjectProgress = async (snapshot) => {
+  if (!snapshot || snapshot.loadedProjectKey !== snapshot.projectKey || !snapshot.architectId || !snapshot.project?.clientId) return;
+
+  const taskProgress = snapshot.tasks.length
+    ? Math.round(snapshot.tasks.reduce((sum, task) => sum + (task.done ? 100 : task.progress), 0) / snapshot.tasks.length)
+    : 0;
+  const progressPercent = Math.min(100, Math.max(0, Number(snapshot.progressPercent ?? taskProgress) || 0));
+
+  try {
+    const { error } = await supabase.from("project_progress").upsert({
+      project_key: snapshot.projectKey,
+      state: {
+        project_name: snapshot.projectName,
+        progress_percent: progressPercent,
+        status: snapshot.projectDone ? "completed" : "in_progress",
+        started_at: snapshot.startedAt,
+        last_updated_at: snapshot.lastUpdated,
+        tasks: snapshot.tasks,
+        updates: snapshot.updates,
+        photos: snapshot.photos,
+        notes: snapshot.notes,
+        task_images: snapshot.taskImages,
+      },
+      project_id: snapshot.projectKey,
+      client_id: snapshot.project.clientId,
+      architect_id: snapshot.architectId,
+      project_name: snapshot.projectName,
+      progress_percent: progressPercent,
+      status: snapshot.projectDone ? "completed" : "in_progress",
+      started_at: snapshot.startedAt,
+      last_updated_at: snapshot.lastUpdated,
+      tasks: snapshot.tasks,
+      updates: snapshot.updates,
+      photos: snapshot.photos,
+      notes: snapshot.notes,
+      task_images: snapshot.taskImages,
+    }, { onConflict: "project_id" });
+
+    if (error) {
+      console.warn("Could not save project progress:", error.message);
+      return { error };
+    }
+    return { error: null };
+  } catch (error) {
+    console.warn("Could not save project progress:", error.message);
+    return { error };
   }
+};
 
-  if (
-    !dueDate ||
-    dueDate === "Not set" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)
-  ) {
-    return {
-      label: "DEADLINE NOT SET",
-      message: "Please check the deadline assigned by the client.",
-      color: COLORS.muted,
-      background: COLORS.background,
-      icon: "calendar-outline",
-    };
-  }
-
-  let hours = 23;
-  let minutes = 59;
-
-  const match =
-    typeof dueTime === "string"
-      ? dueTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
-      : null;
-
-  if (match) {
-    hours = Number(match[1]) % 12;
-    minutes = Number(match[2]);
-
-    if (match[3].toUpperCase() === "PM") {
-      hours += 12;
+const readProgressValue = (saved, column, ...legacyKeys) => {
+  const state = saved?.state && typeof saved.state === "object" ? saved.state : {};
+  const current = saved?.[column];
+  if (Array.isArray(current) && current.length === 0) {
+    for (const key of legacyKeys) {
+      if (Array.isArray(state[key]) && state[key].length > 0) return state[key];
     }
   }
-
-  const deadline = new Date(
-    `${dueDate}T${String(hours).padStart(2, "0")}:${String(
-      minutes
-    ).padStart(2, "0")}:00`
-  );
-
-  if (
-    Number.isNaN(deadline.getTime()) ||
-    deadline.toISOString().slice(0, 10) !== dueDate
-  ) {
-    return {
-      label: "INVALID DEADLINE",
-      message: "Please verify this task's deadline.",
-      color: COLORS.red,
-      background: COLORS.lightRed,
-      icon: "alert-circle",
-    };
+  if (current !== undefined && current !== null) return current;
+  for (const key of legacyKeys) {
+    if (state[key] !== undefined && state[key] !== null) return state[key];
   }
-
-  const remaining = deadline.getTime() - now;
-
-  if (remaining < 0) {
-    return {
-      label: "OVERDUE",
-      message: "Deadline has passed! Complete this task urgently.",
-      color: COLORS.red,
-      background: COLORS.lightRed,
-      icon: "alert-circle",
-    };
-  }
-
-  const totalMinutes = Math.ceil(remaining / (1000 * 60));
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hoursLeft = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const minutesLeft = totalMinutes % 60;
-
-  if (days <= 3) {
-    let label;
-
-    if (days > 0) {
-      label = `URGENT • ${days} DAY${days === 1 ? "" : "S"} LEFT`;
-    } else if (hoursLeft > 0) {
-      label = `DUE SOON • ${hoursLeft}H ${minutesLeft}M LEFT`;
-    } else {
-      label = `DUE SOON • ${minutesLeft} MIN LEFT`;
-    }
-
-    return {
-      label,
-      message: "Attention! Your deadline is approaching.",
-      color: COLORS.red,
-      background: COLORS.lightRed,
-      icon: "alert-circle",
-    };
-  }
-
-  if (days <= 7) {
-    return {
-      label: `${days} DAYS LEFT`,
-      message: "Keep working to meet your assigned deadline.",
-      color: COLORS.orange,
-      background: COLORS.lightOrange,
-      icon: "time-outline",
-    };
-  }
-
-  return {
-    label: `${days} DAYS LEFT`,
-    message: "You have time to complete this task.",
-    color: COLORS.green,
-    background: COLORS.lightGreen,
-    icon: "calendar-outline",
-  };
+  return undefined;
 };
 
 export default function ViewProject({ navigation, route }) {
-  const project = route?.params?.project || {};
+  const project = route?.params?.project || EMPTY_PROJECT;
+  const architectId = useSelector((state) => state.home?.user?.id);
   const projectKey = String(
     route?.params?.projectId || project.id || project.name || "default-project"
   );
@@ -202,31 +147,19 @@ export default function ViewProject({ navigation, route }) {
   );
 
   const [clientName] = useState(
-    project.clientName || "Client"
+    project.clientName || project.client || "Client"
   );
 
-  const [tasks, setTasks] = useState(() => {
-    const incomingTasks = route?.params?.tasks || project.tasks;
-
-    if (Array.isArray(incomingTasks) && incomingTasks.length > 0) {
-      return incomingTasks.map((task, index) => ({
-        id: String(task.id ?? index + 1),
-        title: task.title || task.name || `Task ${index + 1}`,
-        description: task.description || "Complete the assigned task.",
-        dueDate: task.dueDate || task.deadline || "Not set",
-        dueTime: task.dueTime || "Not set",
-        progress: Math.min(
-          100,
-          Math.max(0, Number(task.progress) || 0)
-        ),
-        done: Boolean(task.done),
-      }));
-    }
-
-    return DEFAULT_TASKS;
-  });
+  const [tasks, setTasks] = useState(() =>
+    normalizeProjectTasks(route?.params?.tasks || project.tasks)
+  );
+  const [progressPercent, setProgressPercent] = useState(() => Math.min(100, Math.max(0, Number(project.progress) || 0)));
+  const [progressDraft, setProgressDraft] = useState(() => String(Math.min(100, Math.max(0, Number(project.progress) || 0))));
+  const [draftTaskProgress, setDraftTaskProgress] = useState({});
+  const [updates, setUpdates] = useState([]);
 
   const [photos, setPhotos] = useState([]);
+  const [deletingPhotoId, setDeletingPhotoId] = useState(null);
   const [startedAt, setStartedAt] = useState(
     project.startedAt || null
   );
@@ -234,109 +167,177 @@ export default function ViewProject({ navigation, route }) {
   const [projectDone, setProjectDone] = useState(false);
   const [expandedTask, setExpandedTask] = useState(null);
   const [notes, setNotes] = useState({});
+  const [taskImages, setTaskImages] = useState({});
   const [editingProjectName, setEditingProjectName] = useState(false);
-  const [currentTime, setCurrentTime] = useState(Date.now());
   const [loadedProjectKey, setLoadedProjectKey] = useState(null);
-
-  // Refresh countdowns automatically every minute.
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTime(Date.now());
-    }, 60000);
-
-    return () => clearInterval(timer);
-  }, []);
+  const saveTimerRef = useRef(null);
+  const latestProgressRef = useRef(null);
+  latestProgressRef.current = {
+    projectKey,
+    loadedProjectKey,
+    architectId,
+    project,
+    projectName,
+    projectDone,
+    progressPercent,
+    startedAt,
+    lastUpdated,
+    tasks,
+    updates,
+    photos,
+    notes,
+    taskImages,
+  };
 
   useEffect(() => {
     let isActive = true;
     setLoadedProjectKey(null);
+    if (!architectId || !project.clientId) {
+      setLoadedProjectKey(projectKey);
+      return () => { isActive = false; };
+    }
 
-    AsyncStorage.getItem(`view-project:${projectKey}`)
-      .then((savedState) => {
-        if (!isActive) return;
+    const loadProjectProgress = async () => {
+      const { data, error } = await supabase
+        .from("project_progress")
+        .select("*")
+        .eq("project_id", projectKey)
+        .maybeSingle();
 
-        if (savedState) {
-          const saved = JSON.parse(savedState);
-          if (saved.projectName) setProjectName(saved.projectName);
-          setTasks(Array.isArray(saved.tasks) ? saved.tasks : DEFAULT_TASKS);
-          setPhotos(Array.isArray(saved.photos) ? saved.photos : []);
-          setStartedAt(saved.startedAt || null);
-          setLastUpdated(saved.lastUpdated || null);
-          setProjectDone(Boolean(saved.projectDone));
-          setNotes(saved.notes || {});
-        } else {
-          setProjectName(project.projectName || project.name || "House Design Project");
-          const incomingTasks = route?.params?.tasks || project.tasks;
-          setTasks(
-            Array.isArray(incomingTasks) && incomingTasks.length > 0
-              ? incomingTasks.map((task, index) => ({
-                  id: String(task.id ?? index + 1),
-                  title: task.title || task.name || `Task ${index + 1}`,
-                  description: task.description || "Complete the assigned task.",
-                  dueDate: task.dueDate || task.deadline || "Not set",
-                  dueTime: task.dueTime || "Not set",
-                  progress: Math.min(100, Math.max(0, Number(task.progress) || 0)),
-                  done: Boolean(task.done),
-                }))
-              : DEFAULT_TASKS
-          );
-          setPhotos([]);
-          setStartedAt(project.startedAt || null);
-          setLastUpdated(null);
-          setProjectDone(false);
-          setNotes({});
-        }
+      if (!isActive) return;
+      if (error) {
+        console.warn("Could not load project progress from Supabase:", error.message);
+      }
 
-        setLoadedProjectKey(projectKey);
-      })
-      .catch((error) => {
-        console.warn("Could not load this project's progress:", error.message);
-        if (isActive) setLoadedProjectKey(projectKey);
-      });
+      const saved = data || {};
+      setProjectName(readProgressValue(saved, "project_name", "project_name", "projectName") || project.projectName || project.name || "Project");
+      const loadedTasks = normalizeProjectTasks(readProgressValue(saved, "tasks", "tasks") ?? route?.params?.tasks ?? project.tasks);
+      const allTasksDone = loadedTasks.length > 0 && loadedTasks.every((task) => task.done);
+      const taskProgress = loadedTasks.length
+        ? Math.round(loadedTasks.reduce((sum, task) => sum + (task.done ? 100 : task.progress), 0) / loadedTasks.length)
+        : 0;
+      const loadedProgress = readProgressValue(saved, "progress_percent", "progress_percent", "progress");
+      const resolvedProgress = Math.min(100, Math.max(0, Number(loadedProgress ?? project.progress ?? taskProgress) || 0));
+      setTasks(loadedTasks);
+      setProgressPercent(resolvedProgress);
+      setProgressDraft(String(resolvedProgress));
+      setDraftTaskProgress({});
+      const savedPhotos = readProgressValue(saved, "photos", "photos");
+      setPhotos(Array.isArray(savedPhotos) ? savedPhotos : []);
+      setStartedAt(readProgressValue(saved, "started_at", "started_at", "startedAt") || null);
+      setLastUpdated(readProgressValue(saved, "last_updated_at", "last_updated_at", "lastUpdated") || null);
+      setProjectDone(readProgressValue(saved, "status", "status") === "completed" || saved.state?.projectDone === true || saved.state?.projectDone === "true" || project.status === "Completed" || allTasksDone);
+      setNotes(readProgressValue(saved, "notes", "notes") || {});
+      setTaskImages(readProgressValue(saved, "task_images", "task_images", "taskImages") || {});
+      const savedUpdates = readProgressValue(saved, "updates", "updates");
+      setUpdates(Array.isArray(savedUpdates) ? savedUpdates : []);
+      setLoadedProjectKey(projectKey);
+    };
+
+    loadProjectProgress().catch((error) => {
+      console.warn("Could not load project progress:", error.message);
+      if (isActive) setLoadedProjectKey(projectKey);
+    });
 
     return () => {
       isActive = false;
     };
-  }, [projectKey]);
+  }, [projectKey, architectId]);
 
   useEffect(() => {
-    if (loadedProjectKey !== projectKey) return;
+    if (loadedProjectKey !== projectKey || !architectId || !project.clientId) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      persistProjectProgress(latestProgressRef.current);
+    }, 350);
 
-    AsyncStorage.setItem(
-      `view-project:${projectKey}`,
-      JSON.stringify({
-        projectName,
-        tasks,
-        photos,
-        startedAt,
-        lastUpdated,
-        projectDone,
-        notes,
-      })
-    ).catch((error) => console.warn("Could not save this project's progress:", error.message));
-  }, [projectKey, loadedProjectKey, projectName, tasks, photos, startedAt, lastUpdated, projectDone, notes]);
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [projectKey, loadedProjectKey, architectId, project, projectName, tasks, progressPercent, updates, photos, startedAt, lastUpdated, projectDone, notes, taskImages]);
 
-  const completedTasks = tasks.filter((task) => task.done).length;
+  useEffect(() => {
+    const subscription = navigation?.addListener?.("blur", () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      persistProjectProgress(latestProgressRef.current);
+    });
+    return subscription;
+  }, [navigation]);
 
-  const overallProgress =
-    tasks.length > 0
-      ? Math.round(
-          tasks.reduce(
-            (total, task) =>
-              total + (task.done ? 100 : task.progress),
-            0
-          ) / tasks.length
-        )
-      : 0;
+  const overallProgress = progressPercent;
+
+  const showMessage = (title, message) => {
+    if (Platform.OS === "web" && typeof window !== "undefined") window.alert(`${title}\n\n${message}`);
+    else Alert.alert(title, message);
+  };
+
+  const saveOverallProgress = () => {
+    if (!progressDraft.trim()) {
+      showMessage("Invalid progress", "Enter a whole number from 0 to 100.");
+      return;
+    }
+    const value = Number(progressDraft.trim());
+    if (!Number.isInteger(value) || value < 0 || value > 100) {
+      showMessage("Invalid progress", "Enter a whole number from 0 to 100.");
+      return;
+    }
+    setProgressPercent(value);
+    setProgressDraft(String(value));
+    addProjectUpdate("Overall progress updated", `${value}% complete`);
+    updateLastModified();
+  };
 
   const updateLastModified = () => {
     setLastUpdated(getCurrentDateTime());
-    setCurrentTime(Date.now());
+  };
+
+  const addProjectUpdate = (title, description, image = null) => {
+    const createdAt = new Date().toISOString();
+    setUpdates((current) => [{
+      id: `${Date.now()}-${Math.random()}`,
+      title,
+      description,
+      image,
+      created_at: createdAt,
+    }, ...current]);
+    updateLastModified();
+  };
+
+  const uploadProgressImage = async (uri, fileName) => {
+    const response = await fetch(uri);
+    const data = await response.arrayBuffer();
+    const extension = fileName?.split(".").pop()?.toLowerCase() || "jpg";
+    const contentType = extension === "png" ? "image/png" : "image/jpeg";
+    const path = `${projectKey}/${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`;
+    const { error } = await supabase.storage
+      .from("project-progress")
+      .upload(path, data, { contentType, upsert: false });
+
+    if (error) throw error;
+    return supabase.storage.from("project-progress").getPublicUrl(path).data.publicUrl;
   };
 
   const handleStartProject = () => {
     if (startedAt) {
-      Alert.alert("Project Started", `Started at: ${startedAt}`);
+      showMessage("Project Started", `Started at: ${startedAt}`);
+      return;
+    }
+
+    const startNow = () => {
+      setStartedAt(getCurrentDateTime());
+      addProjectUpdate("Project started", "The architect started work on this project.");
+      updateLastModified();
+    };
+
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm("Start Project\n\nDo you want to record the project start time?")) startNow();
       return;
     }
 
@@ -347,49 +348,57 @@ export default function ViewProject({ navigation, route }) {
         { text: "Cancel", style: "cancel" },
         {
           text: "Start Now",
-          onPress: () => {
-            setStartedAt(getCurrentDateTime());
-            updateLastModified();
-          },
+          onPress: startNow,
         },
       ]
     );
   };
 
   const updateTaskProgress = (taskId, progress) => {
-    setTasks((previousTasks) =>
-      previousTasks.map((task) =>
-        task.id === taskId
-          ? { ...task, progress }
-          : task
-      )
-    );
-
-    updateLastModified();
+    setDraftTaskProgress((current) => ({ ...current, [taskId]: progress }));
   };
 
-  const markTaskDone = (taskId) => {
-    Alert.alert(
-      "Complete Task",
-      "Are you sure this task is completed?",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Mark Done",
-          onPress: () => {
-            setTasks((previousTasks) =>
-              previousTasks.map((task) =>
-                task.id === taskId
-                  ? { ...task, progress: 100, done: true }
-                  : task
-              )
-            );
-
-            updateLastModified();
-          },
-        },
-      ]
+  const saveTaskProgress = (taskId) => {
+    const progress = draftTaskProgress[taskId];
+    if (progress === undefined) return;
+    const task = tasks.find((item) => item.id === taskId);
+    const updatedTasks = tasks.map((item) =>
+      item.id === taskId
+        ? { ...item, progress, done: progress >= 100 }
+        : item
     );
+    setTasks(updatedTasks);
+    const updatedProgress = updatedTasks.length
+      ? Math.round(updatedTasks.reduce((sum, item) => sum + (item.done ? 100 : item.progress), 0) / updatedTasks.length)
+      : 0;
+    setProgressPercent(updatedProgress);
+    setProgressDraft(String(updatedProgress));
+    setDraftTaskProgress((current) => {
+      const next = { ...current };
+      delete next[taskId];
+      return next;
+    });
+    if (task && progress >= 100) {
+      addProjectUpdate("Milestone completed", task.title);
+      const allTasksDone = updatedTasks.length > 0 && updatedTasks.every((item) => item.done);
+      if (allTasksDone) {
+        setProjectDone(true);
+        setProgressPercent(100);
+        setProgressDraft("100");
+        addProjectUpdate("Project completed", "All project milestones have been completed.");
+        supabase
+          .from("project_requests")
+          .update({ status: "completed" })
+          .eq("id", projectKey)
+          .eq("architect_id", architectId)
+          .then(({ error }) => {
+            if (error) console.warn("Could not mark project completed:", error.message);
+          });
+      }
+    } else if (task) {
+      addProjectUpdate(`${task.title} progress updated`, `${progress}% complete`);
+    }
+    updateLastModified();
   };
 
   const pickPhoto = async () => {
@@ -414,41 +423,74 @@ export default function ViewProject({ navigation, route }) {
       if (!result.canceled && result.assets?.length > 0) {
         const newPhoto = {
           id: `${Date.now()}-${Math.random()}`,
-          uri: result.assets[0].uri,
+        uri: result.assets[0].uri,
           date: getCurrentDateTime(),
         };
+
+        const publicUrl = await uploadProgressImage(result.assets[0].uri, result.assets[0].fileName);
+        newPhoto.uri = publicUrl;
 
         setPhotos((previousPhotos) => [
           newPhoto,
           ...previousPhotos,
         ]);
-
+        addProjectUpdate("Project photo added", "The architect shared a new project photo.", publicUrl);
         updateLastModified();
       }
     } catch (error) {
-      Alert.alert("Error", "Unable to select the project photo.");
+      Alert.alert("Project photo upload failed", error?.message || "Unable to select or upload the project photo.");
+    }
+  };
+
+  const getProgressImagePath = (uri) => {
+    if (!uri || typeof uri !== "string") return null;
+    const marker = "/storage/v1/object/public/project-progress/";
+    const markerIndex = uri.indexOf(marker);
+    if (markerIndex < 0) return null;
+    return decodeURIComponent(uri.slice(markerIndex + marker.length).split(/[?#]/)[0]);
+  };
+
+  const deletePhotoNow = async (photoId) => {
+    const photo = photos.find((item) => String(item.id) === String(photoId));
+    if (!photo) return;
+
+    setDeletingPhotoId(photoId);
+    try {
+      const imagePath = getProgressImagePath(photo.uri);
+      if (imagePath) {
+        const { error } = await supabase.storage
+          .from("project-progress")
+          .remove([imagePath]);
+        if (error) throw error;
+      }
+
+      setPhotos((current) => current.filter((item) => String(item.id) !== String(photoId)));
+      setUpdates((current) => current.filter((item) => (item.image || item.image_url) !== photo.uri));
+      setTaskImages((current) => Object.fromEntries(
+        Object.entries(current).filter(([, uri]) => uri !== photo.uri)
+      ));
+      updateLastModified();
+      showMessage("Photo deleted", "The image was removed from the project and the client's view.");
+    } catch (error) {
+      showMessage("Delete failed", error?.message || "Unable to delete this project image.");
+    } finally {
+      setDeletingPhotoId(null);
     }
   };
 
   const deletePhoto = (photoId) => {
-    Alert.alert(
-      "Delete Photo",
-      "Do you want to delete this project photo?",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => {
-            setPhotos((previousPhotos) =>
-              previousPhotos.filter((photo) => photo.id !== photoId)
-            );
+    const confirmDelete = () => deletePhotoNow(photoId);
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm("Delete Photo\n\nRemove this image from the project and client view?")) {
+        confirmDelete();
+      }
+      return;
+    }
 
-            updateLastModified();
-          },
-        },
-      ]
-    );
+    Alert.alert("Delete Photo", "Remove this image from the project and client view?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: confirmDelete },
+    ]);
   };
 
   const updateTaskNote = (taskId, value) => {
@@ -460,12 +502,73 @@ export default function ViewProject({ navigation, route }) {
     updateLastModified();
   };
 
+  const pickTaskImage = async (taskId) => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert("Permission Required", "Please allow gallery access to add a task image.");
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        const publicUrl = await uploadProgressImage(result.assets[0].uri, result.assets[0].fileName);
+        setTaskImages((previous) => ({ ...previous, [taskId]: publicUrl }));
+        const task = tasks.find((item) => item.id === taskId);
+        addProjectUpdate(`${task?.title || "Task"} photo added`, "The architect shared a work photo.", publicUrl);
+        updateLastModified();
+      }
+    } catch (error) {
+      Alert.alert("Task image upload failed", error?.message || "Unable to select or upload the task image.");
+    }
+  };
+
+  const deleteTaskImage = (taskId) => {
+    Alert.alert("Delete Image", "Do you want to remove this task image?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          setTaskImages((previous) => {
+            const next = { ...previous };
+            delete next[taskId];
+            return next;
+          });
+          updateLastModified();
+        },
+      },
+    ]);
+  };
+
   const confirmProjectCompletion = () => {
-    if (tasks.length === 0 || !tasks.every((task) => task.done)) {
-      Alert.alert(
-        "Tasks Incomplete",
-        "Please mark all assigned tasks as Done before completing the project."
-      );
+    if (overallProgress < 100) {
+      showMessage("Project Incomplete", "Set overall progress to 100% before completing the project.");
+      return;
+    }
+
+    const finishProject = () => {
+      setProjectDone(true);
+      setProgressPercent(100);
+      setProgressDraft("100");
+      addProjectUpdate("Project completed", "The architect marked this project as complete.");
+      supabase
+        .from("project_requests")
+        .update({ status: "completed" })
+        .eq("id", projectKey)
+        .eq("architect_id", architectId)
+        .then(({ error }) => {
+          if (error) console.warn("Could not mark project completed:", error.message);
+        });
+    };
+
+    if (Platform.OS === "web") {
+      if (typeof window !== "undefined" && window.confirm("Complete Project\n\nAre you sure the entire project is finished?")) finishProject();
       return;
     }
 
@@ -476,10 +579,7 @@ export default function ViewProject({ navigation, route }) {
         { text: "Cancel", style: "cancel" },
         {
           text: "Yes, Complete",
-          onPress: () => {
-            setProjectDone(true);
-            updateLastModified();
-          },
+          onPress: finishProject,
         },
       ]
     );
@@ -487,13 +587,6 @@ export default function ViewProject({ navigation, route }) {
 
   const renderTask = (task, index) => {
     const isExpanded = expandedTask === task.id;
-
-    const deadlineStatus = getDeadlineStatus(
-      task.dueDate,
-      task.dueTime,
-      task.done,
-      currentTime
-    );
 
     return (
       <View key={task.id} style={styles.taskCard}>
@@ -538,27 +631,6 @@ export default function ViewProject({ navigation, route }) {
               Deadline: {task.dueTime}
             </Text>
 
-            <View
-              style={[
-                styles.deadlineAlert,
-                { backgroundColor: deadlineStatus.background },
-              ]}
-            >
-              <Ionicons
-                name={deadlineStatus.icon}
-                size={15}
-                color={deadlineStatus.color}
-              />
-
-              <Text
-                style={[
-                  styles.deadlineAlertText,
-                  { color: deadlineStatus.color },
-                ]}
-              >
-                {deadlineStatus.label}
-              </Text>
-            </View>
           </View>
 
           <View
@@ -590,39 +662,6 @@ export default function ViewProject({ navigation, route }) {
               {task.description}
             </Text>
 
-            <View
-              style={[
-                styles.deadlineMessage,
-                { backgroundColor: deadlineStatus.background },
-              ]}
-            >
-              <Ionicons
-                name={deadlineStatus.icon}
-                size={19}
-                color={deadlineStatus.color}
-              />
-
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={[
-                    styles.deadlineMessageTitle,
-                    { color: deadlineStatus.color },
-                  ]}
-                >
-                  {deadlineStatus.label}
-                </Text>
-
-                <Text
-                  style={[
-                    styles.deadlineMessageText,
-                    { color: deadlineStatus.color },
-                  ]}
-                >
-                  {deadlineStatus.message}
-                </Text>
-              </View>
-            </View>
-
             <Text style={styles.fieldLabel}>
               Update Task Progress
             </Text>
@@ -634,7 +673,7 @@ export default function ViewProject({ navigation, route }) {
                   disabled={task.done}
                   style={[
                     styles.progressOption,
-                    task.progress === value &&
+                    (draftTaskProgress[task.id] ?? task.progress) === value &&
                       styles.selectedProgressOption,
                     task.done && styles.disabledOption,
                   ]}
@@ -645,7 +684,7 @@ export default function ViewProject({ navigation, route }) {
                   <Text
                     style={[
                       styles.progressOptionText,
-                      task.progress === value &&
+                      (draftTaskProgress[task.id] ?? task.progress) === value &&
                         styles.selectedProgressOptionText,
                     ]}
                   >
@@ -661,7 +700,7 @@ export default function ViewProject({ navigation, route }) {
                   styles.progressFill,
                   {
                     width: `${
-                      task.done ? 100 : task.progress
+                      task.done ? 100 : (draftTaskProgress[task.id] ?? task.progress)
                     }%`,
                   },
                 ]}
@@ -669,7 +708,7 @@ export default function ViewProject({ navigation, route }) {
             </View>
 
             <Text style={styles.progressHint}>
-              Architect's update: {task.done ? 100 : task.progress}%
+              Architect's update: {task.done ? 100 : (draftTaskProgress[task.id] ?? task.progress)}%
               complete
             </Text>
 
@@ -686,26 +725,51 @@ export default function ViewProject({ navigation, route }) {
               onChangeText={(value) =>
                 updateTaskNote(task.id, value)
               }
+              onEndEditing={() => {
+                const note = notes[task.id]?.trim();
+                if (note) addProjectUpdate(`${task.title} update`, note);
+              }}
             />
 
-            <TouchableOpacity
-              style={[
-                styles.taskDoneButton,
-                task.done && styles.taskDoneButtonDisabled,
-              ]}
-              disabled={task.done}
-              onPress={() => markTaskDone(task.id)}
-            >
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={20}
-                color="#FFFFFF"
-              />
+            {taskImages[task.id] ? (
+              <View style={styles.taskImagePreview}>
+                <Image source={{ uri: taskImages[task.id] }} style={styles.taskImage} />
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete task image"
+                  style={styles.deleteTaskImageButton}
+                  onPress={() => deleteTaskImage(task.id)}
+                >
+                  <Ionicons name="trash-outline" size={18} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={styles.addTaskImageButton}
+                onPress={() => pickTaskImage(task.id)}
+                disabled={task.done}
+              >
+                <Ionicons name="image-outline" size={19} color={COLORS.primary} />
+                <Text style={styles.addTaskImageText}>Add Work Image</Text>
+              </TouchableOpacity>
+            )}
 
-              <Text style={styles.taskDoneButtonText}>
-                {task.done ? "Task Completed" : "Mark Task as Done"}
-              </Text>
-            </TouchableOpacity>
+            {!task.done && draftTaskProgress[task.id] !== undefined && draftTaskProgress[task.id] !== task.progress && (
+              <TouchableOpacity
+                style={styles.taskDoneButton}
+                onPress={() => saveTaskProgress(task.id)}
+              >
+                <Ionicons name="save-outline" size={20} color="#FFFFFF" />
+                <Text style={styles.taskDoneButtonText}>Save Progress</Text>
+              </TouchableOpacity>
+            )}
+
+            {task.done && (
+              <View style={[styles.taskDoneButton, styles.taskDoneButtonDisabled]}>
+                <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />
+                <Text style={styles.taskDoneButtonText}>Task Completed</Text>
+              </View>
+            )}
 
             {task.done && (
               <Text style={styles.completedMessage}>
@@ -865,9 +929,9 @@ export default function ViewProject({ navigation, route }) {
 
             <View style={styles.statBox}>
               <Text style={styles.statValue}>
-                {completedTasks}/{tasks.length}
+                {updates.length}
               </Text>
-              <Text style={styles.statLabel}>Tasks Completed</Text>
+              <Text style={styles.statLabel}>Updates Shared</Text>
             </View>
           </View>
 
@@ -885,6 +949,26 @@ export default function ViewProject({ navigation, route }) {
               ? "All work is marked 100% complete."
               : `${100 - overallProgress}% work remaining`}
           </Text>
+
+          <View style={styles.progressEditor}>
+            <Text style={styles.progressEditorLabel}>Update overall progress</Text>
+            <View style={styles.progressEditorControls}>
+              <TextInput
+                style={styles.progressInput}
+                value={progressDraft}
+                onChangeText={(value) => setProgressDraft(value.replace(/[^0-9]/g, "").slice(0, 3))}
+                keyboardType="number-pad"
+                maxLength={3}
+                selectTextOnFocus
+                accessibilityLabel="Overall project progress percentage"
+              />
+              <Text style={styles.progressInputSuffix}>%</Text>
+              <TouchableOpacity style={styles.saveOverallProgressButton} onPress={saveOverallProgress}>
+                <Ionicons name="save-outline" size={17} color="#FFFFFF" />
+                <Text style={styles.saveOverallProgressText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
 
           <TouchableOpacity
             style={[
@@ -935,38 +1019,6 @@ export default function ViewProject({ navigation, route }) {
             </View>
           </View>
         </View>
-
-        <View style={styles.sectionHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>Assigned Tasks</Text>
-            <Text style={styles.sectionSubtitle}>
-              Deadlines, remaining time and work progress.
-            </Text>
-          </View>
-
-          <View style={styles.taskCountBadge}>
-            <Text style={styles.taskCountText}>{tasks.length}</Text>
-          </View>
-        </View>
-
-        {tasks.length > 0 ? (
-          tasks.map((task, index) => renderTask(task, index))
-        ) : (
-          <View style={styles.emptyCard}>
-            <Ionicons
-              name="clipboard-outline"
-              size={36}
-              color={COLORS.secondary}
-            />
-
-            <Text style={styles.emptyTitle}>No Tasks Assigned</Text>
-
-            <Text style={styles.emptySubtitle}>
-              Tasks and deadlines will appear here when assigned by
-              the client.
-            </Text>
-          </View>
-        )}
 
         <View style={styles.sectionHeader}>
           <View style={{ flex: 1 }}>
@@ -1031,12 +1083,15 @@ export default function ViewProject({ navigation, route }) {
                 <TouchableOpacity
                   style={styles.deletePhotoButton}
                   onPress={() => deletePhoto(photo.id)}
+                  disabled={deletingPhotoId === photo.id}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete project photo"
                 >
-                  <Ionicons
-                    name="trash-outline"
-                    size={17}
-                    color="#FFFFFF"
-                  />
+                  {deletingPhotoId === photo.id ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Ionicons name="trash-outline" size={17} color="#FFFFFF" />
+                  )}
                 </TouchableOpacity>
               </View>
             ))}
@@ -1057,23 +1112,16 @@ export default function ViewProject({ navigation, route }) {
           </Text>
 
           <Text style={styles.completionDescription}>
-            Complete every assigned task before marking the entire
-            project as done.
+            Set overall progress to 100% before marking the entire project as done.
           </Text>
 
           <TouchableOpacity
             style={[
               styles.completeProjectButton,
-              (projectDone ||
-                tasks.length === 0 ||
-                !tasks.every((task) => task.done)) &&
+              (projectDone || overallProgress < 100) &&
                 styles.completeProjectButtonDisabled,
             ]}
-            disabled={
-              projectDone ||
-              tasks.length === 0 ||
-              !tasks.every((task) => task.done)
-            }
+            disabled={projectDone || overallProgress < 100}
             onPress={confirmProjectCompletion}
           >
             <Ionicons
@@ -1089,14 +1137,9 @@ export default function ViewProject({ navigation, route }) {
             </Text>
           </TouchableOpacity>
 
-          {!projectDone &&
-            tasks.length > 0 &&
-            !tasks.every((task) => task.done) && (
-              <Text style={styles.completionHint}>
-                Complete all {tasks.length - completedTasks} remaining
-                task(s) first.
-              </Text>
-            )}
+          {!projectDone && overallProgress < 100 && (
+            <Text style={styles.completionHint}>Save overall progress at 100% first.</Text>
+          )}
         </View>
 
         <View style={styles.bottomNote}>
@@ -1107,8 +1150,7 @@ export default function ViewProject({ navigation, route }) {
           />
 
           <Text style={styles.bottomNoteText}>
-            Red alerts indicate an approaching deadline or overdue task.
-            Deadlines are taken from the assigned task information.
+            Project progress and photos are shared live with the client.
           </Text>
         </View>
       </ScrollView>
@@ -1315,7 +1357,62 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.muted,
     marginTop: 9,
-    marginBottom: 16,
+    marginBottom: 12,
+  },
+
+  progressEditor: {
+    marginBottom: 15,
+  },
+
+  progressEditorLabel: {
+    color: COLORS.muted,
+    fontSize: 11,
+    fontWeight: "600",
+    marginBottom: 7,
+  },
+
+  progressEditorControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  progressInput: {
+    minWidth: 64,
+    height: 38,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 9,
+    backgroundColor: COLORS.card,
+    color: COLORS.text,
+    textAlign: "center",
+    fontSize: 15,
+    fontWeight: "700",
+    paddingHorizontal: 8,
+  },
+
+  progressInputSuffix: {
+    color: COLORS.text,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  saveOverallProgressButton: {
+    minHeight: 38,
+    marginLeft: "auto",
+    paddingHorizontal: 14,
+    borderRadius: 9,
+    backgroundColor: COLORS.green,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+
+  saveOverallProgressText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
   },
 
   startButton: {
@@ -1379,20 +1476,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
 
-  taskCountBadge: {
-    minWidth: 34,
-    height: 34,
-    borderRadius: 12,
-    backgroundColor: COLORS.lightBrown,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-
-  taskCountText: {
-    fontWeight: "700",
-    color: COLORS.primary,
-  },
-
   taskCard: {
     backgroundColor: COLORS.card,
     borderRadius: 16,
@@ -1443,44 +1526,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: COLORS.muted,
     marginTop: 3,
-  },
-
-  deadlineAlert: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: 7,
-    marginTop: 8,
-    flexWrap: "wrap",
-  },
-
-  deadlineAlertText: {
-    fontSize: 9,
-    fontWeight: "800",
-    flexShrink: 1,
-  },
-
-  deadlineMessage: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    padding: 12,
-    borderRadius: 12,
-    gap: 9,
-    marginBottom: 18,
-  },
-
-  deadlineMessageTitle: {
-    fontSize: 12,
-    fontWeight: "800",
-    marginBottom: 4,
-  },
-
-  deadlineMessageText: {
-    fontSize: 11,
-    lineHeight: 17,
   },
 
   statusBadge: {
@@ -1583,6 +1628,51 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlignVertical: "top",
     marginBottom: 15,
+  },
+
+  addTaskImageButton: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderStyle: "dashed",
+    borderRadius: 10,
+    backgroundColor: COLORS.card,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+
+  addTaskImageText: {
+    color: COLORS.primary,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+
+  taskImagePreview: {
+    height: 150,
+    borderRadius: 10,
+    overflow: "hidden",
+    marginBottom: 12,
+  },
+
+  taskImage: {
+    width: "100%",
+    height: "100%",
+    resizeMode: "cover",
+  },
+
+  deleteTaskImageButton: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(217, 48, 37, 0.92)",
   },
 
   taskDoneButton: {

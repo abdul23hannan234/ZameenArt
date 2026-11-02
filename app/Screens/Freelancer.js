@@ -14,6 +14,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { supabase } from '@/Supabase';
@@ -99,6 +100,24 @@ const NOTIF_REQUEST_TYPE = 'project_request'; // client request wali type
 const NOTIF_REQUEST_ID_COL = 'request_id'; // project_requests.id
 
 // DB row -> UI object
+const isGenericClientName = (value) =>
+  !value || ['client', 'a client', 'unknown'].includes(String(value).trim().toLowerCase());
+
+const getNotificationSender = (notification) => {
+  const storedName =
+    notification?.data?.from ||
+    notification?.data?.client_name ||
+    notification?.data?.clientName ||
+    notification?.data?.sender_name;
+  if (!isGenericClientName(storedName)) return String(storedName).trim();
+
+  const message = String(notification?.body || '').trim();
+  const englishMatch = message.match(/^(.+?)\s+(?:has\s+)?sent\b/i);
+  const romanUrduMatch = message.match(/^(.+?)\s+(?:ny|ne)\s+request\b/i);
+  const extractedName = (englishMatch?.[1] || romanUrduMatch?.[1] || '').trim();
+  return isGenericClientName(extractedName) ? '' : extractedName;
+};
+
 const mapRequest = (row, clientMap = {}) => ({
   id: String(row.id),
   notificationId: row._notificationId,
@@ -106,7 +125,8 @@ const mapRequest = (row, clientMap = {}) => ({
   // project type hi project ka title hai
   title: row.project_type || row.title || 'Untitled Project',
   clientName:
-    clientMap[String(row[REQUEST_CLIENT_FK])] || row.client_name || 'Client',
+    [row.client_name, row._notificationClientName, clientMap[String(row[REQUEST_CLIENT_FK])]]
+      .find((name) => !isGenericClientName(name)) || 'Client',
   location: row.location || '-',
   budget: formatBudget(row.budget),
   time: timeAgo(row._notifCreatedAt || row.created_at),
@@ -189,9 +209,13 @@ const Freelancer = () => {
         }
 
         if (!isComplete) {
-          popupTimer = setTimeout(() => {
-            setShowCompletePopup(true);
-          }, 1000);
+          const popupSeenKey = `architect_profile_popup_seen_${userId}`;
+          const popupWasSeen = await AsyncStorage.getItem(popupSeenKey);
+          if (!popupWasSeen) {
+            popupTimer = setTimeout(() => {
+              setShowCompletePopup(true);
+            }, 1000);
+          }
         } else {
           setShowCompletePopup(false);
         }
@@ -227,7 +251,8 @@ const Freelancer = () => {
       const startLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
 
       const [
-        reqRes,
+        incomingReqRes,
+        reqNotifRes,
         rejRes,
         profRes,
         publicProfRes,
@@ -237,7 +262,15 @@ const Freelancer = () => {
         completedRes,
         notifRes,
       ] = await Promise.all([
-        // client ki taraf se is architect ko aayi hui request notifications
+        // Pending client requests are stored directly against the architect.
+        supabase
+          .from('project_requests')
+          .select('*')
+          .eq('architect_id', userId)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: false }),
+
+        // Notification rows are optional; use them for unread state when present.
         supabase
           .from(NOTIF_TABLE)
           .select('*')
@@ -319,61 +352,65 @@ const Freelancer = () => {
           '',
       });
 
-      if (reqRes.error) throw reqRes.error;
+      if (incomingReqRes.error) throw incomingReqRes.error;
 
-      // Requests (rejected wali nikaal kar)
+      // Requests (rejected wali nikaal kar); notification rows sirf read state ke liye.
       const rejectedIds = new Set((rejRes.data || []).map((r) => String(r.request_id)));
-      const notifRows = (reqRes.data || []).filter(
-        (n) => n[NOTIF_REQUEST_ID_COL] && !rejectedIds.has(String(n[NOTIF_REQUEST_ID_COL]))
-      );
+      const requestNotifications = reqNotifRes.data || [];
+      const notificationsByRequestId = new Map();
+      requestNotifications.forEach((notification) => {
+        const requestId =
+          notification[NOTIF_REQUEST_ID_COL] ||
+          notification.data?.request_id ||
+          notification.data?.project_request_id;
+        if (requestId && !notificationsByRequestId.has(String(requestId))) {
+          notificationsByRequestId.set(String(requestId), notification);
+        }
+      });
 
-      // in notifications ki request details (project_requests se)
-      const requestIds = [...new Set(notifRows.map((n) => n[NOTIF_REQUEST_ID_COL]))];
-      const requestMap = {};
-      if (requestIds.length > 0) {
-        const { data: reqRows, error: reqRowsError } = await supabase
-          .from('project_requests')
-          .select('*')
-          .in('id', requestIds);
-
-        if (reqRowsError) throw reqRowsError;
-        (reqRows || []).forEach((r) => {
-          requestMap[String(r.id)] = r;
-        });
-      }
-
-      // notification + request ko jorna (sirf wahi jo abhi pending hain)
-      const visibleRows = notifRows
-        .map((n) => {
-          const r = requestMap[String(n[NOTIF_REQUEST_ID_COL])];
-          if (!r || r.status !== 'pending') return null;
+      const visibleRows = (incomingReqRes.data || [])
+        .filter((request) => !rejectedIds.has(String(request.id)))
+        .map((request) => {
+          const notification = notificationsByRequestId.get(String(request.id));
           return {
-            ...r,
-            _notificationId: n.id,
-            _notifCreatedAt: n.created_at,
-            _isRead: n.is_read === true,
+            ...request,
+            _notificationId: notification?.id,
+            _notifCreatedAt: notification?.created_at,
+            _isRead: notification ? notification.is_read === true : true,
+            _notificationClientName: getNotificationSender(notification),
           };
-        })
-        .filter(Boolean);
+        });
 
       // Clients ke naam (client table se)
       const clientIds = [
         ...new Set(visibleRows.map((r) => r[REQUEST_CLIENT_FK]).filter(Boolean)),
       ];
       const clientMap = {};
-      if (clientIds.length > 0) {
-        const { data: clients, error: clientError } = await supabase
-          .from(CLIENT_TABLE)
-          .select(`id, ${CLIENT_NAME_COLUMN}`)
-          .in('id', clientIds);
-
-        if (clientError) {
-          console.log('Client names fetch error:', clientError.message);
-        } else {
-          (clients || []).forEach((c) => {
-            clientMap[String(c.id)] = c[CLIENT_NAME_COLUMN];
-          });
+      const saveClientName = (id, candidate) => {
+        const name = String(candidate || '').trim();
+        if (id && !isGenericClientName(name) && isGenericClientName(clientMap[String(id)])) {
+          clientMap[String(id)] = name;
         }
+      };
+      if (clientIds.length > 0) {
+        const [clientsResult, accountResult, publicResult, profilesResult] = await Promise.all([
+          supabase.from(CLIENT_TABLE).select(`id, ${CLIENT_NAME_COLUMN}`).in('id', clientIds),
+          supabase.from('users').select('id, full_name, surname').in('id', clientIds),
+          supabase.from('public_profile').select('id, display_name').in('id', clientIds),
+          supabase.from('profiles').select('id, name').in('id', clientIds),
+        ]);
+
+        (clientsResult.data || []).forEach((client) => saveClientName(client.id, client[CLIENT_NAME_COLUMN]));
+        (accountResult.data || []).forEach((client) => {
+          saveClientName(client.id, [client.full_name, client.surname].filter(Boolean).join(' '));
+        });
+        (publicResult.data || []).forEach((client) => saveClientName(client.id, client.display_name));
+        (profilesResult.data || []).forEach((client) => saveClientName(client.id, client.name));
+
+        [clientsResult, accountResult, publicResult, profilesResult]
+          .filter((result) => result.error)
+          .forEach((result) => console.log('Client name source unavailable:', result.error.message));
+
       }
 
       setRequests(visibleRows.map((row) => mapRequest(row, clientMap)));
@@ -754,7 +791,9 @@ const Freelancer = () => {
 
               <View style={styles.requestInfo}>
                 <Text style={styles.projectTitle}>{item.title}</Text>
-                <Text style={styles.requestClient}>{item.clientName}</Text>
+                <Text style={styles.requestClient}>
+                  {isGenericClientName(item.clientName) ? 'Client' : `${item.clientName} sent a request`}
+                </Text>
 
                 <View style={styles.smallInfoRow}>
                   <Ionicons name="location-outline" size={12} color="#8E817C" />
@@ -938,6 +977,9 @@ const Freelancer = () => {
               style={styles.popupButton}
               activeOpacity={0.8}
               onPress={() => {
+                AsyncStorage.setItem(`architect_profile_popup_seen_${userId}`, '1').catch((error) => {
+                  console.warn('Could not save profile popup state:', error?.message || error);
+                });
                 setShowCompletePopup(false);
                 navigation.navigate('CNICVerification');
               }}

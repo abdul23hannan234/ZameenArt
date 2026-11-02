@@ -40,12 +40,18 @@ Deno.serve(async (request) => {
     if (!project || project.client_id !== user.id) return json({ error: 'Request not found' }, 404);
 
     const [{ data: clientProfile }, { data: tokens }, { data: settings }] = await Promise.all([
-      admin.from('users').select('full_name').eq('id', user.id).maybeSingle(),
+      admin.from('users').select('full_name, surname').eq('id', user.id).maybeSingle(),
       admin.from('expo_push_tokens').select('id, expo_push_token').eq('user_id', project.architect_id).eq('is_active', true),
       admin.from('user_settings').select('notifications').eq('user_id', project.architect_id).maybeSingle(),
     ]);
 
-    const clientName = clientProfile?.full_name || user.user_metadata?.full_name || 'A client';
+    const accountName = [
+      clientProfile?.full_name || user.user_metadata?.full_name,
+      clientProfile?.surname || user.user_metadata?.surname,
+    ].filter(Boolean).join(' ');
+    const clientName = accountName && !['client', 'a client', 'unknown'].includes(accountName.toLowerCase())
+      ? accountName
+      : user.email?.split('@')[0] || 'A client';
     const title = 'New Project Request';
     const body = `${clientName} has sent you a new ${project.project_type} project request.`;
     const data = {
@@ -89,11 +95,11 @@ Deno.serve(async (request) => {
 
     const messages = tokens.map(({ expo_push_token }) => ({
       to: expo_push_token,
-      sound: 'default',
+      sound: 'custom_sound.wav',
       title,
       body,
       data: { type: 'project_request', request_id: project.id },
-      channelId: 'default',
+      channelId: 'custom-sound-channel',
     }));
     const invalidTokenIds: string[] = [];
     let pushSent = 0;

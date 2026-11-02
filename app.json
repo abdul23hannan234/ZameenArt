@@ -41,13 +41,22 @@
       "expo-image",
       "expo-status-bar",
       [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to access photos so you can save design templates.",
+          "savePhotosPermission": "Allow $(PRODUCT_NAME) to save design templates to your photo library."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
           "color": "#6D4D35",
-          "defaultChannel": "default"
+          "defaultChannel": "custom-sound-channel",
+          "sounds": ["./assets/sounds/custom_sound.wav"]
         }
-      ]
+      ],
+      "expo-audio"
     ],
     "experiments": {
       "reactCompiler": true

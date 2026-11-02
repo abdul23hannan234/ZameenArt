@@ -31,6 +31,21 @@ create policy "Users read their own notifications"
 on public.notifications for select to authenticated
 using (auth.uid() = user_id);
 
+-- Enable live INSERT events so the open app can show a top-of-screen banner.
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'notifications'
+  ) then
+    alter publication supabase_realtime add table public.notifications;
+  end if;
+end;
+$$;
+
 drop policy if exists "Users update their own notifications" on public.notifications;
 create policy "Users update their own notifications"
 on public.notifications for update to authenticated
@@ -41,3 +56,18 @@ drop policy if exists "Users delete their own notifications" on public.notificat
 create policy "Users delete their own notifications"
 on public.notifications for delete to authenticated
 using (auth.uid() = user_id);
+
+-- Enable incoming chat messages for the app-level banner.
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'messages'
+  ) then
+    alter publication supabase_realtime add table public.messages;
+  end if;
+end;
+$$;

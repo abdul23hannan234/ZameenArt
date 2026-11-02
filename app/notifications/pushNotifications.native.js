@@ -1,8 +1,12 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import * as Notifications from 'expo-notifications';
 import { supabase } from '../../Supabase';
+
+// Android Expo Go does not include the native module required for remote push
+// notifications. Keep expo-notifications lazy so the rest of the app can run.
+const isAndroidExpoGo = () =>
+  Platform.OS === 'android' && Constants.executionEnvironment === 'storeClient';
 
 const getProjectId = () =>
   process.env.EXPO_PUBLIC_EAS_PROJECT_ID ||
@@ -10,25 +14,35 @@ const getProjectId = () =>
   Constants.easConfig?.projectId;
 
 export function configurePushNotifications() {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
-  });
+  if (isAndroidExpoGo()) return;
+
+  import('expo-notifications')
+    .then(({ setNotificationHandler }) => {
+      setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowBanner: true,
+          shouldShowList: true,
+          // The in-app popup plays the custom beat; avoid playing it twice in foreground.
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        }),
+      });
+    })
+    .catch((error) => console.warn('Could not configure push notifications:', error.message));
 }
 
 export async function registerForPushNotificationsAsync(userId) {
-  if (!Device.isDevice || !userId) return null;
+  if (isAndroidExpoGo() || !Device.isDevice || !userId) return null;
+
+  const Notifications = await import('expo-notifications');
 
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', {
-      name: 'Default',
+    await Notifications.setNotificationChannelAsync('custom-sound-channel', {
+      name: 'Important Notifications',
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#6D4D35',
+      sound: 'custom_sound.wav',
     });
   }
 

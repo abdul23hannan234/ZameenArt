@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useState } from "react";
 import { View, StyleSheet, TouchableOpacity, SafeAreaView, Image, FlatList, ScrollView } from 'react-native';
 import Text from './ThemedText';
 
@@ -8,6 +8,7 @@ import {
   MaterialIcons,
 } from "@expo/vector-icons";
 import { useDispatch } from 'react-redux';
+import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../../Supabase';
 import { clearSession } from '../../redux/Slices/HomeDataSlice';
 import { useTheme } from "../Theme/ThemeProvider";
@@ -15,6 +16,39 @@ import { useTheme } from "../Theme/ThemeProvider";
 export default function FProfile({ navigation }) {
   const { theme, darkMode } = useTheme();
   const dispatch = useDispatch();
+  const [profile, setProfile] = useState({ name: '', imageUrl: '' });
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+
+      const loadProfile = async () => {
+        const { data: authData, error: authError } = await supabase.auth.getUser();
+        if (authError || !authData.user) return;
+
+        const userId = authData.user.id;
+        const [publicResult, userResult, architectResult] = await Promise.all([
+          supabase.from('public_profile').select('display_name, profile_image_url').eq('id', userId).maybeSingle(),
+          supabase.from('users').select('full_name, surname').eq('id', userId).maybeSingle(),
+          supabase.from('architect_profile').select('profile_image_url').eq('id', userId).maybeSingle(),
+        ]);
+
+        if (!active) return;
+        const metadata = authData.user.user_metadata || {};
+        const accountName = [
+          userResult.data?.full_name || metadata.full_name,
+          userResult.data?.surname || metadata.surname,
+        ].filter(Boolean).join(' ');
+        setProfile({
+          name: publicResult.data?.display_name || accountName || authData.user.email || 'Architect',
+          imageUrl: publicResult.data?.profile_image_url || architectResult.data?.profile_image_url || '',
+        });
+      };
+
+      loadProfile().catch((error) => console.warn('Could not load profile header:', error));
+      return () => { active = false; };
+    }, [])
+  );
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -123,17 +157,18 @@ export default function FProfile({ navigation }) {
         {/* PROFILE CARD */}
         <View style={[styles.profileCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
 
-          <Image
-            source={{
-              uri: "https://i.pravatar.cc/150?img=12",
-            }}
-            style={styles.image}
-          />
+          {profile.imageUrl ? (
+            <Image source={{ uri: profile.imageUrl }} style={styles.image} />
+          ) : (
+            <View style={[styles.image, styles.imagePlaceholder]}>
+              <Ionicons name="person" size={38} color="#7A5134" />
+            </View>
+          )}
 
           <View style={styles.profileInfo}>
 
             <Text style={styles.name}>
-              Ahmed Khan
+              {profile.name || 'Architect'}
             </Text>
 
             <Text style={styles.role}>
@@ -201,6 +236,12 @@ const styles = StyleSheet.create({
     borderRadius: 38,
     borderWidth: 3,
     borderColor: "#FFFFFF",
+  },
+
+  imagePlaceholder: {
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   profileInfo: {

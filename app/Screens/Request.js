@@ -110,6 +110,16 @@ const Request = ({ navigation, route }) => {
         return;
       }
 
+      const { data: clientAccount } = await supabase
+        .from('users')
+        .select('full_name, surname')
+        .eq('id', user.id)
+        .maybeSingle();
+      const clientName = [
+        clientAccount?.full_name || user.user_metadata?.full_name,
+        clientAccount?.surname || user.user_metadata?.surname,
+      ].filter(Boolean).join(' ') || user.email?.split('@')[0] || '';
+
       const requestId = makeUuid();
 
       const { error } = await supabase
@@ -117,6 +127,7 @@ const Request = ({ navigation, route }) => {
         .insert({
           id: requestId,
           client_id: user.id,
+          client_name: clientName,
           architect_id: architectId,
           project_type: projectType.trim(),
           location: location.trim(),

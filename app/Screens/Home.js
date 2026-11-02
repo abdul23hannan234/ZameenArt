@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, StyleSheet, SafeAreaView, TextInput, ScrollView, ImageBackground, Image, TouchableOpacity, Dimensions } from 'react-native';
+import { View, StyleSheet, SafeAreaView, TextInput, ScrollView, ImageBackground, Image, TouchableOpacity, Dimensions, useWindowDimensions } from 'react-native';
 import Text from './ThemedText';
 
 import { Ionicons } from "@expo/vector-icons";
@@ -35,6 +35,9 @@ const STYLE_ITEMS = [
 ];
 
 export default function Home({ navigation }) {
+  const { width: viewportWidth } = useWindowDimensions();
+  const isTabletLayout = viewportWidth >= 600;
+  const tabletCardWidth = Math.min((viewportWidth - 100) / 3, 250);
   const { theme, darkMode } = useTheme();
   const [searchText, setSearchText] = useState("");
   const searchQuery = searchText.trim().toLowerCase();
@@ -171,8 +174,8 @@ export default function Home({ navigation }) {
 
           <View style={styles.cardsRow}>
             {visibleDesigns.map((item) => (
-              <View key={item.category} style={[styles.card, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <Image source={item.image} style={styles.cardImage} resizeMode="cover" />
+              <View key={item.category} style={[styles.card, isTabletLayout && { width: tabletCardWidth }, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <Image source={item.image} style={[styles.cardImage, isTabletLayout && { height: 170 }]} resizeMode="cover" />
                 <View style={styles.cardBottom}>
                   <Text style={styles.cardTitle}>{item.type}</Text>
                   <Text style={styles.cardSubTitle}>{item.category}</Text>
@@ -195,7 +198,7 @@ export default function Home({ navigation }) {
             {visibleStyles.map((item) => (
               <TouchableOpacity
                 key={item.name}
-                style={[styles.styleButton, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}
+                style={[styles.styleButton, isTabletLayout && { width: tabletCardWidth, minHeight: 100 }, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}
                 onPress={() => navigation.navigate(item.route)}
                 activeOpacity={0.7}
               >
@@ -405,6 +408,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#333",
     marginHorizontal: 12,
+    outlineStyle: "none",
+    outlineWidth: 0,
+    borderWidth: 0,
   },
 
   noResults: {

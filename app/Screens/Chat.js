@@ -404,7 +404,15 @@ const styles = StyleSheet.create({
     height: 55,
   },
 
-  input: { flex: 1, marginLeft: 10, fontSize: 18, color: '#000' },
+  input: {
+    flex: 1,
+    marginLeft: 10,
+    fontSize: 18,
+    color: '#000',
+    outlineStyle: 'none',
+    outlineWidth: 0,
+    borderWidth: 0,
+  },
 
   tabsContainer: { flexDirection: 'row', paddingHorizontal: 15, marginTop: 18 },
 

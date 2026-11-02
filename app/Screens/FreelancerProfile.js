@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, StyleSheet, ScrollView, Image, TouchableOpacity, StatusBar, Dimensions, Modal, ActivityIndicator } from 'react-native';
 import Text from './ThemedText';
 import { useTheme } from "../Theme/ThemeProvider";
@@ -36,6 +36,9 @@ const FreelancerProfile = ({ navigation, route }) => {
   // ================= PROJECT POPUP =================
 
   const [showProjects, setShowProjects] = useState(false);
+  const [selectedPortfolioProject, setSelectedPortfolioProject] = useState(null);
+  const [portfolioImageIndex, setPortfolioImageIndex] = useState(0);
+  const portfolioGalleryRef = useRef(null);
 
   const loadProfile = useCallback(async () => {
     if (!architectId) {
@@ -128,10 +131,33 @@ const FreelancerProfile = ({ navigation, route }) => {
   const portfolio = Array.isArray(item.portfolio)
     ? item.portfolio.map((entry) =>
         typeof entry === "string"
-          ? { title: entry, description: "", image_url: "" }
-          : entry
+          ? { title: entry, description: "", location: "", area_size: "", images: [], image_url: "" }
+          : {
+              ...entry,
+              location: entry?.location || "",
+              area_size: entry?.area_size || entry?.areaSize || "",
+              images: Array.isArray(entry?.images) && entry.images.length
+                ? entry.images
+                : entry?.image_url
+                  ? [entry.image_url]
+                  : [],
+              image_url: entry?.image_url || (Array.isArray(entry?.images) ? entry.images[0] : "") || "",
+            }
       )
     : [];
+
+  const openPortfolioProject = (project) => {
+    setSelectedPortfolioProject(project);
+    setPortfolioImageIndex(0);
+  };
+
+  const portfolioImages = selectedPortfolioProject?.images || [];
+  const showNextPortfolioImage = () => {
+    if (portfolioImageIndex >= portfolioImages.length - 1) return;
+    const nextIndex = portfolioImageIndex + 1;
+    setPortfolioImageIndex(nextIndex);
+    portfolioGalleryRef.current?.scrollTo({ x: (width - 40) * nextIndex, animated: true });
+  };
 
   const reviewCount = reviews.length;
   const avgRating = reviewCount
@@ -350,9 +376,11 @@ const FreelancerProfile = ({ navigation, route }) => {
             </Text>
 
             {portfolio.map((project, index) => (
-              <View
+              <TouchableOpacity
                 key={`portfolio-${index}`}
                 style={[styles.card, darkMode && { backgroundColor: theme.card }]}
+                activeOpacity={0.9}
+                onPress={() => openPortfolioProject(project)}
               >
                 {!!project.image_url && (
                   <Image
@@ -370,7 +398,7 @@ const FreelancerProfile = ({ navigation, route }) => {
                     {project.description}
                   </Text>
                 )}
-              </View>
+              </TouchableOpacity>
             ))}
 
           </View>
@@ -643,6 +671,88 @@ const FreelancerProfile = ({ navigation, route }) => {
 
       </Modal>
 
+      <Modal
+        visible={!!selectedPortfolioProject}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedPortfolioProject(null)}
+      >
+        <View style={styles.portfolioDetailOverlay}>
+          <View style={[styles.portfolioDetailSheet, darkMode && { backgroundColor: theme.background }]}>
+            <View style={styles.portfolioDetailHeader}>
+              <Text style={styles.portfolioDetailHeading}>Project Details</Text>
+              <TouchableOpacity onPress={() => setSelectedPortfolioProject(null)} accessibilityLabel="Close project details">
+                <Ionicons name="close" size={25} color={darkMode ? theme.subText : "#555555"} />
+              </TouchableOpacity>
+            </View>
+
+            {portfolioImages.length > 0 ? (
+              <>
+                <ScrollView
+                  ref={portfolioGalleryRef}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  onMomentumScrollEnd={(event) => {
+                    setPortfolioImageIndex(Math.round(event.nativeEvent.contentOffset.x / (width - 40)));
+                  }}
+                >
+                  {portfolioImages.map((imageUrl, index) => (
+                    <Image
+                      key={`${imageUrl}-${index}`}
+                      source={{ uri: imageUrl }}
+                      style={styles.portfolioDetailImage}
+                    />
+                  ))}
+                </ScrollView>
+                {portfolioImages.length > 1 && (
+                  <View style={styles.portfolioGalleryControls}>
+                    <Text style={styles.portfolioGalleryCount}>{portfolioImageIndex + 1} / {portfolioImages.length}</Text>
+                    <TouchableOpacity
+                      style={[styles.portfolioNextButton, portfolioImageIndex === portfolioImages.length - 1 && styles.portfolioNextButtonDisabled]}
+                      onPress={showNextPortfolioImage}
+                      disabled={portfolioImageIndex === portfolioImages.length - 1}
+                    >
+                      <Text style={styles.portfolioNextText}>Next</Text>
+                      <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </>
+            ) : (
+              <View style={styles.portfolioImagePlaceholder}>
+                <Ionicons name="images-outline" size={38} color="#8A5A3B" />
+              </View>
+            )}
+
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={styles.portfolioDetailTitle}>{selectedPortfolioProject?.title || "Project"}</Text>
+              {!!selectedPortfolioProject?.description && (
+                <Text style={styles.portfolioDetailDescription}>{selectedPortfolioProject.description}</Text>
+              )}
+              {!!selectedPortfolioProject?.location && (
+                <View style={styles.portfolioDetailInfoRow}>
+                  <Ionicons name="location-outline" size={19} color="#7A5134" />
+                  <View style={styles.portfolioDetailInfoText}>
+                    <Text style={styles.portfolioDetailLabel}>Project area / location</Text>
+                    <Text style={styles.portfolioDetailValue}>{selectedPortfolioProject.location}</Text>
+                  </View>
+                </View>
+              )}
+              {!!selectedPortfolioProject?.area_size && (
+                <View style={styles.portfolioDetailInfoRow}>
+                  <Ionicons name="resize-outline" size={19} color="#7A5134" />
+                  <View style={styles.portfolioDetailInfoText}>
+                    <Text style={styles.portfolioDetailLabel}>Area size</Text>
+                    <Text style={styles.portfolioDetailValue}>{selectedPortfolioProject.area_size}</Text>
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
     </View>
   );
 };
@@ -903,6 +1013,121 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 20,
     paddingBottom: 15,
+  },
+
+  portfolioDetailOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    justifyContent: "flex-end",
+  },
+
+  portfolioDetailSheet: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    maxHeight: "82%",
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 30,
+  },
+
+  portfolioDetailHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+  },
+
+  portfolioDetailHeading: {
+    color: "#6D4D35",
+    fontSize: 20,
+    fontWeight: "700",
+  },
+
+  portfolioDetailImage: {
+    width: width - 40,
+    height: 205,
+    borderRadius: 14,
+    resizeMode: "cover",
+  },
+
+  portfolioImagePlaceholder: {
+    width: width - 40,
+    height: 205,
+    borderRadius: 14,
+    backgroundColor: "#F0E8E2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  portfolioGalleryControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 10,
+    marginBottom: 4,
+  },
+
+  portfolioGalleryCount: {
+    color: "#777777",
+    fontSize: 13,
+  },
+
+  portfolioNextButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "#7A5134",
+    borderRadius: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+  },
+
+  portfolioNextButtonDisabled: {
+    opacity: 0.45,
+  },
+
+  portfolioNextText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+
+  portfolioDetailTitle: {
+    color: "#3B2E27",
+    fontSize: 22,
+    fontWeight: "700",
+    marginTop: 16,
+  },
+
+  portfolioDetailDescription: {
+    color: "#666666",
+    fontSize: 14,
+    lineHeight: 21,
+    marginTop: 10,
+  },
+
+  portfolioDetailInfoRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginTop: 15,
+  },
+
+  portfolioDetailInfoText: {
+    flex: 1,
+    marginLeft: 10,
+  },
+
+  portfolioDetailLabel: {
+    color: "#888888",
+    fontSize: 12,
+  },
+
+  portfolioDetailValue: {
+    color: "#333333",
+    fontSize: 14,
+    fontWeight: "600",
+    marginTop: 3,
   },
 
   modalHeader: {

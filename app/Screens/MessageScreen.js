@@ -13,10 +13,11 @@ import {
   Alert,
 } from 'react-native';
 import Text from './ThemedText';
-import { MaterialIcons, Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../Theme/ThemeProvider';
 import { supabase } from '../../Supabase';
+import { playAlertSound } from '../utils/playAlertSound';
 
 const DEFAULT_AVATAR = 'https://cdn-icons-png.flaticon.com/512/149/149071.png';
 const STORAGE_BUCKET = 'chat-images'; // Supabase Storage mein public bucket banayein
@@ -124,7 +125,10 @@ const MessageScreen = ({ navigation, route }) => {
         (payload) => {
           const m = payload.new;
           setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
-          if (m.sender_id !== meRef.current) markRead();
+          if (m.sender_id !== meRef.current) {
+            playAlertSound();
+            markRead();
+          }
         }
       )
       .on(
@@ -188,49 +192,69 @@ const MessageScreen = ({ navigation, route }) => {
   const openImagePicker = async () => {
     if (!conversationId) return;
 
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert('Permission required!');
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [4, 4],
-      quality: 0.7,
-    });
-    if (result.canceled) return;
-
     try {
+      // Web opens the browser file picker directly; the native permission
+      // request is not supported consistently by Expo on web.
+      if (Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert('Permission required', 'Allow photo library access to send an image.');
+          return;
+        }
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 4],
+        quality: 0.7,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+
       setSending(true);
-      const uri = result.assets[0].uri;
-      const ext = (uri.split('.').pop() || 'jpg').split('?')[0].toLowerCase();
+      const asset = result.assets[0];
+      const uri = asset.uri;
+      const mimeType = asset.mimeType || 'image/jpeg';
+      const supportedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+      if (!supportedTypes.includes(mimeType)) throw new Error('Choose a JPG, PNG, WEBP, or GIF image.');
+      const ext = (mimeType.split('/')[1] || 'jpeg').replace('jpeg', 'jpg');
       const path = `${conversationId}/${Date.now()}.${ext}`;
 
       const res = await fetch(uri);
+      if (!res.ok) throw new Error('The selected image could not be read. Please choose it again.');
       const buffer = await res.arrayBuffer();
 
       const { error: upErr } = await supabase.storage
         .from(STORAGE_BUCKET)
-        .upload(path, buffer, { contentType: `image/${ext === 'jpg' ? 'jpeg' : ext}` });
+        .upload(path, buffer, { contentType: mimeType });
       if (upErr) throw upErr;
 
       const { data: pub } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+      const senderId = me || (await supabase.auth.getUser()).data?.user?.id;
+      if (!senderId) throw new Error('Please sign in again and retry.');
 
       const { data, error } = await supabase
         .from('messages')
         .insert({
           conversation_id: conversationId,
-          sender_id: me,
+          sender_id: senderId,
           image_url: pub.publicUrl,
         })
         .select()
         .single();
       if (error) throw error;
+      if (!me) {
+        setMe(senderId);
+        meRef.current = senderId;
+      }
       pushLocal(data);
     } catch (e) {
-      Alert.alert('Image not sent', e.message || 'Upload failed');
+      const details = e.message || 'Upload failed';
+      if (/bucket not found|row-level security|permission/i.test(details)) {
+        Alert.alert('Image not sent', `${details}\n\nCheck that the chat-images Supabase Storage bucket and its upload policy are set up.`);
+      } else {
+        Alert.alert('Image not sent', details);
+      }
     } finally {
       setSending(false);
     }
@@ -299,7 +323,6 @@ const MessageScreen = ({ navigation, route }) => {
 
           <Text style={[styles.userName, darkMode && { color: theme.text }]}>{userName}</Text>
 
-          <MaterialIcons name="more-vert" size={28} color={darkMode ? theme.text : '#000'} />
         </View>
 
         {/* CHAT */}
