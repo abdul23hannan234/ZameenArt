@@ -62,21 +62,9 @@ Deno.serve(async (request) => {
     }
     templateId = share?.template_id || null;
   } else if (linkedTemplateId) {
-    // Older shared links used a templateId parameter. Keep them working only
-    // when that template has an existing public-share record.
-    const { data: share, error: shareError } = await supabase
-      .from('template_public_shares')
-      .select('template_id')
-      .eq('template_id', linkedTemplateId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (shareError) {
-      console.error('Legacy template share lookup failed:', shareError.message);
-      return errorResponse('This shared design could not be loaded right now.', 500);
-    }
-    templateId = share?.template_id || null;
+    // Older shared links carry the template UUID directly. Treat it as a
+    // capability link and still return only that active template's images.
+    templateId = linkedTemplateId;
   }
   if (!templateId) return errorResponse('This shared design link is invalid or expired.');
 

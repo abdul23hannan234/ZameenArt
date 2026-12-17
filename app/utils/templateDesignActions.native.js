@@ -2,7 +2,7 @@ import { Share } from "react-native";
 import { File, Paths } from "expo-file-system";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
-import { supabase, supabaseUrl } from "../../Supabase";
+import { supabase, supabaseKey, supabaseUrl } from "../../Supabase";
 import { recordTemplateAction } from "./recordTemplateAction";
 import Alert from "./LocalizedAlert";
 
@@ -69,10 +69,13 @@ export const shareTemplateLink = async (templateId, title) => {
   });
   if (error || !shareToken) throw error || new Error("Could not create a public link for this design.");
 
-  const shareUrl = `${supabaseUrl}/functions/v1/share-template?shareToken=${encodeURIComponent(shareToken)}`;
+  const shareUrl = new URL(`${supabaseUrl}/functions/v1/share-template`);
+  shareUrl.searchParams.set("shareToken", String(shareToken));
+  // Supabase's public gateway requires an API key even for public functions.
+  shareUrl.searchParams.set("apikey", supabaseKey);
   const result = await Share.share({
     title,
-    message: `${title}\n${shareUrl}`,
+    message: `${title}\n${shareUrl.toString()}`,
   });
   if (result.action === Share.sharedAction) return recordTemplateAction(templateId, "share");
   return true;

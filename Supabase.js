@@ -28,7 +28,7 @@ import { createClient } from "@supabase/supabase-js";
 
 export const supabaseUrl = "https://bujyoowtdiyhzxhtwhwv.supabase.co";
 
-const supabaseKey =
+export const supabaseKey =
   "sb_publishable_vaRqLDj6H3XXZFXdIFjpsA_mST1XOVP";
 
 // AsyncStorage on web maps to shared browser storage, which makes all tabs

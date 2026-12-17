@@ -1,4 +1,4 @@
-import { supabase, supabaseUrl } from "../../Supabase";
+import { supabase, supabaseKey, supabaseUrl } from "../../Supabase";
 import { recordTemplateAction } from "./recordTemplateAction";
 import Alert from "./LocalizedAlert";
 
@@ -65,19 +65,22 @@ export const shareTemplateLink = async (templateId, title) => {
   });
   if (error || !shareToken) throw error || new Error("Could not create a public link for this design.");
 
-  const shareUrl = `${supabaseUrl}/functions/v1/share-template?shareToken=${encodeURIComponent(shareToken)}`;
+  const shareUrl = new URL(`${supabaseUrl}/functions/v1/share-template`);
+  shareUrl.searchParams.set("shareToken", String(shareToken));
+  // Supabase's public gateway requires an API key even for public functions.
+  shareUrl.searchParams.set("apikey", supabaseKey);
   if (typeof navigator !== "undefined" && navigator.share) {
-    await navigator.share({ title, text: title, url: shareUrl });
+    await navigator.share({ title, text: title, url: shareUrl.toString() });
     return recordTemplateAction(templateId, "share");
   }
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(shareUrl);
+    await navigator.clipboard.writeText(shareUrl.toString());
     const recorded = await recordTemplateAction(templateId, "share");
     showMessage("Template link copied. You can paste it into any app, including email.");
     return recorded;
   }
   if (typeof window !== "undefined") {
-    const copied = window.prompt("Copy this template link", shareUrl);
+    const copied = window.prompt("Copy this template link", shareUrl.toString());
     if (copied !== null) return recordTemplateAction(templateId, "share");
   }
   return true;
