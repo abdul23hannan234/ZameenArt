@@ -2,7 +2,9 @@
 
 import React, { useState } from 'react';
 
-import { SafeAreaView, View, TextInput, TouchableOpacity, StyleSheet, StatusBar, KeyboardAvoidingView, Platform, ScrollView, Alert } from 'react-native';
+import { SafeAreaView, View, TouchableOpacity, StyleSheet, StatusBar, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 // import { supabase } from '../../Supabase';
 import { supabase } from '../../Supabase';
@@ -148,7 +150,7 @@ export default function BankVerification({ navigation }) {
               </Text>
 
 
-              <TextInput
+              <LocalizedTextInput
                 style={styles.input}
                 placeholder="Enter your Bank ID"
                 placeholderTextColor="#9AA1A0"
@@ -178,7 +180,7 @@ export default function BankVerification({ navigation }) {
               </Text>
 
 
-              <TextInput
+              <LocalizedTextInput
                 style={styles.input}
                 placeholder="Enter your password"
                 placeholderTextColor="#9AA1A0"

@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 
-import { SafeAreaView, View, StyleSheet, TouchableOpacity, TextInput, ScrollView, Image, Alert, Modal, ActivityIndicator } from 'react-native';
+import { SafeAreaView, View, StyleSheet, TouchableOpacity, ScrollView, Image, Modal, ActivityIndicator } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
@@ -8,6 +10,7 @@ import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { supabase } from '../../Supabase';
+import { readLocalFileBytes } from '../utils/readLocalFileBytes';
 
 const CompleteProfile = ({ navigation }) => {
 
@@ -183,8 +186,7 @@ const CompleteProfile = ({ navigation }) => {
   // =========================================================
 
   const uploadFile = async (uri, path, contentType) => {
-    const response = await fetch(uri);
-    const arrayBuffer = await response.arrayBuffer();
+    const arrayBuffer = await readLocalFileBytes(uri);
 
     const { error: uploadError } = await supabase.storage
       .from('architect-uploads')
@@ -202,18 +204,6 @@ const CompleteProfile = ({ navigation }) => {
       .getPublicUrl(path);
 
     return data.publicUrl;
-  };
-
-
-  // =========================================================
-  // GO TO FREELANCER (MAIN) SCREEN
-  // =========================================================
-  // navigation.navigate() nested navigators mein bhi kaam karta hai,
-  // bas 'Freelancer' screen kahin na kahin register honi chahiye.
-
-  const goToFreelancer = () => {
-    console.log('Navigating to Freelancer...');
-    navigation.navigate('Amaintab');
   };
 
 
@@ -287,7 +277,7 @@ const CompleteProfile = ({ navigation }) => {
             profile_image_url: profileImageUrl,
             documents: uploadedDocuments,
             experience: experience.trim(),
-            profile_completed: true,
+            profile_completed: false,
           },
           { onConflict: 'id' }
         );
@@ -298,7 +288,7 @@ const CompleteProfile = ({ navigation }) => {
         return;
       }
 
-      goToFreelancer();
+      navigation.navigate('ServiceCharges');
     } catch (error) {
       console.log('Complete Profile Save Error:', error);
       Alert.alert('Error', error?.message || 'Unable to save profile. Please try again.');
@@ -526,7 +516,7 @@ const CompleteProfile = ({ navigation }) => {
 
           <Text style={styles.inputLabel}>Experience Details</Text>
 
-          <TextInput
+          <LocalizedTextInput
             style={styles.experienceInput}
             placeholder={"e.g. 2 years in Graphic Design at ABC Company..."}
             placeholderTextColor="#999999"

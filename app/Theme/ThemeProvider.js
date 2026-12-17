@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DefaultTheme, DarkTheme } from "@react-navigation/native";
 import { supabase } from "../../Supabase";
-import { translate } from "../i18n/translations";
+import { setCurrentLanguage, translate } from "../i18n/translations";
 
 const STORAGE_KEY = "zameenart_settings";
 
@@ -84,6 +84,10 @@ async function saveRemoteSettings(settings, suppliedUserId) {
 
 export function ThemeProvider({ children }) {
   const [settings, setSettings] = useState(defaultSettings);
+
+  useEffect(() => {
+    setCurrentLanguage(settings.language);
+  }, [settings.language]);
 
   useEffect(() => {
     let isMounted = true;

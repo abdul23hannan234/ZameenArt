@@ -14,7 +14,8 @@ import { clearSession } from '../../redux/Slices/HomeDataSlice';
 import { useTheme } from "../Theme/ThemeProvider";
 
 export default function FProfile({ navigation }) {
-  const { theme, darkMode } = useTheme();
+  const { theme, darkMode, language } = useTheme();
+  const isRTL = language === "Urdu";
   const dispatch = useDispatch();
   const [profile, setProfile] = useState({ name: '', imageUrl: '' });
 
@@ -97,7 +98,7 @@ export default function FProfile({ navigation }) {
 
   const renderItem = ({ item }) => (
     <TouchableOpacity
-      style={[styles.menuItem, darkMode && { borderBottomColor: theme.border }]}
+      style={[styles.menuItem, isRTL && styles.menuItemRTL, darkMode && { borderBottomColor: theme.border }]}
       onPress={() => navigation.navigate(item.screen)}>
       <View style={styles.leftSide}>
 
@@ -109,6 +110,7 @@ export default function FProfile({ navigation }) {
         <Text
           style={[
             styles.menuText,
+            isRTL && styles.menuTextRTL,
             item.id === "1" && {
               color: "#6D4D35",
               fontWeight: "700",
@@ -119,7 +121,7 @@ export default function FProfile({ navigation }) {
 
       </View>
 
-      <View style={styles.rightSide}>
+      <View style={[styles.rightSide, isRTL && styles.sideRTL]}>
 
         {item.badge && (
           <View style={styles.badge}>
@@ -130,7 +132,7 @@ export default function FProfile({ navigation }) {
         )}
 
         <Feather
-          name="chevron-right"
+          name={isRTL ? "chevron-left" : "chevron-right"}
           size={20}
           color={darkMode ? theme.subText : "#999"}/>
 
@@ -155,7 +157,7 @@ export default function FProfile({ navigation }) {
       >
 
         {/* PROFILE CARD */}
-        <View style={[styles.profileCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+        <View style={[styles.profileCard, isRTL && styles.profileCardRTL, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
 
           {profile.imageUrl ? (
             <Image source={{ uri: profile.imageUrl }} style={styles.image} />
@@ -165,7 +167,7 @@ export default function FProfile({ navigation }) {
             </View>
           )}
 
-          <View style={styles.profileInfo}>
+          <View style={[styles.profileInfo, isRTL && styles.profileInfoRTL]}>
 
             <Text style={styles.name}>
               {profile.name || 'Architect'}
@@ -192,7 +194,7 @@ export default function FProfile({ navigation }) {
         </View>
 
         {/* LOGOUT */}
-        <TouchableOpacity style={[styles.logout, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]} onPress={handleLogout}>
+        <TouchableOpacity style={[styles.logout, isRTL && styles.logoutRTL, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]} onPress={handleLogout}>
 
           <MaterialIcons
             name="logout"
@@ -200,7 +202,7 @@ export default function FProfile({ navigation }) {
             color="red"
           />
 
-          <Text style={styles.logoutText}>
+          <Text style={[styles.logoutText, isRTL && styles.logoutTextRTL]}>
             Logout
           </Text>
 
@@ -229,6 +231,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     elevation: 5,
   },
+  profileCardRTL: {
+    flexDirection: "row-reverse",
+  },
 
   image: {
     width: 75,
@@ -246,6 +251,11 @@ const styles = StyleSheet.create({
 
   profileInfo: {
     marginLeft: 15,
+  },
+  profileInfoRTL: {
+    marginLeft: 0,
+    marginRight: 15,
+    alignItems: "flex-end",
   },
 
   name: {
@@ -280,16 +290,27 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#EEEEEE",
   },
+  menuItemRTL: {
+    flexDirection: "row-reverse",
+  },
 
   leftSide: {
     flexDirection: "row",
     alignItems: "center",
+  },
+  sideRTL: {
+    flexDirection: "row-reverse",
   },
 
   menuText: {
     fontSize: 16,
     color: "#6D4D35",
     marginLeft: 15,
+  },
+  menuTextRTL: {
+    marginLeft: 0,
+    marginRight: 15,
+    textAlign: "right",
   },
 
   rightSide: {
@@ -327,12 +348,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "transparent",
   },
+  logoutRTL: {
+    flexDirection: "row-reverse",
+  },
 
   logoutText: {
     color: "red",
     fontSize: 16,
     fontWeight: "600",
     marginLeft: 15,
+  },
+  logoutTextRTL: {
+    marginLeft: 0,
+    marginRight: 15,
+    textAlign: "right",
   },
 
 });

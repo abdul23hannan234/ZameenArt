@@ -385,114 +385,116 @@ export default function Setting({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scrollContent: 
-  { 
+  scrollContent:
+  {
     paddingHorizontal: 18,
     paddingBottom: 35 },
   header: {
-     height: 65, 
-     flexDirection: "row", 
-     alignItems: "center", 
-     justifyContent: "space-between", 
-     marginBottom: 10 },
-  backButton: { 
-    width: 42, 
-    height: 42, 
-    borderRadius: 21, 
-    justifyContent: "center", 
-    alignItems: "center", 
-    elevation: 2 },
-  headerTitle: { 
-    fontSize: 24, 
-    fontWeight: "700" },
-  sectionTitle: { 
-    fontSize: 17, 
-    fontWeight: "700", 
-    marginTop: 18, 
-    marginBottom: 10 },
-  card: { 
-    borderRadius: 15, 
-    paddingHorizontal: 15, 
-    elevation: 2 },
-  settingRow: { 
-    minHeight: 72, 
-    flexDirection: "row", 
-    alignItems: "center" },
-  iconBox: { 
-    width: 44, 
-    height: 44, 
-    borderRadius: 11, 
-    justifyContent: "center", 
-    alignItems: "center" },
-  settingInfo: { 
-    flex: 1, 
-    marginLeft: 13, 
-    marginRight: 8 },
-  settingTitle: { 
-    fontSize: 15, 
-    fontWeight: "600" },
-  settingSubtitle: { 
-    fontSize: 12, 
-    marginTop: 4 },
-  divider: { 
-    height: 1, 
-    marginLeft: 57 },
-  version: { 
-    textAlign: "center", 
-    fontSize: 12, 
-    marginTop: 25 },
-  modalOverlay: { 
-    flex: 1, 
-    backgroundColor: "rgba(0,0,0,0.55)", 
-    justifyContent: "center", 
-    alignItems: "center", 
-    paddingHorizontal: 22 },
-  modalBox: { 
-    width: "100%", 
-    borderRadius: 18, 
-    padding: 20 },
-  termsBox: { 
-    width: "100%", 
-    maxHeight: "82%", 
-    borderRadius: 18, 
-    padding: 20 },
-  modalHeader: { 
-    flexDirection: "row", 
-    justifyContent: "space-between", 
-    alignItems: "center", 
-    marginBottom: 12 },
-  modalTitle: { 
-    fontSize: 19, 
-    fontWeight: "700" },
-  languageOption: { 
-    minHeight: 58, 
-    flexDirection: "row", 
-    alignItems: "center", 
-    justifyContent: "space-between", 
-    borderBottomWidth: 1 },
-  languageLeft: { 
-    flexDirection: "row", 
-    alignItems: "center" },
-  languageText: { 
-    fontSize: 16, 
-    marginLeft: 12 },
-  termsHeading: { 
-    fontSize: 15, 
-    fontWeight: "700", 
-    marginTop: 13, 
-    marginBottom: 6 },
-  termsText: { 
-    fontSize: 13, 
-    lineHeight: 20 },
-  closeTermsButton: { 
-    height: 45, 
-    backgroundColor: "#6D4D35", 
-    borderRadius: 10, 
+    marginTop: 20,
+     height: 45,
+     fontSize: 54,
+     flexDirection: "row",
+     alignItems: "center",
+     justifyContent: "space-between",
+      },
+  backButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     justifyContent: "center",
-     alignItems: "center", 
+    alignItems: "center",
+    elevation: 2 },
+  headerTitle: {
+    fontSize: 24,
+    fontWeight: "700" },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    marginTop: 18,
+    marginBottom: 10 },
+  card: {
+    borderRadius: 15,
+    paddingHorizontal: 15,
+    elevation: 2 },
+  settingRow: {
+    minHeight: 72,
+    flexDirection: "row",
+    alignItems: "center" },
+  iconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 11,
+    justifyContent: "center",
+    alignItems: "center" },
+  settingInfo: {
+    flex: 1,
+    marginLeft: 13,
+    marginRight: 8 },
+  settingTitle: {
+    fontSize: 15,
+    fontWeight: "600" },
+  settingSubtitle: {
+    fontSize: 12,
+    marginTop: 4 },
+  divider: {
+    height: 1,
+    marginLeft: 57 },
+  version: {
+    textAlign: "center",
+    fontSize: 12,
+    marginTop: 25 },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.55)",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 22 },
+  modalBox: {
+    width: "100%",
+    borderRadius: 18,
+    padding: 20 },
+  termsBox: {
+    width: "100%",
+    maxHeight: "82%",
+    borderRadius: 18,
+    padding: 20 },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12 },
+  modalTitle: {
+    fontSize: 19,
+    fontWeight: "700" },
+  languageOption: {
+    minHeight: 58,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderBottomWidth: 1 },
+  languageLeft: {
+    flexDirection: "row",
+    alignItems: "center" },
+  languageText: {
+    fontSize: 16,
+    marginLeft: 12 },
+  termsHeading: {
+    fontSize: 15,
+    fontWeight: "700",
+    marginTop: 13,
+    marginBottom: 6 },
+  termsText: {
+    fontSize: 13,
+    lineHeight: 20 },
+  closeTermsButton: {
+    height: 45,
+    backgroundColor: "#6D4D35",
+    borderRadius: 10,
+    justifyContent: "center",
+     alignItems: "center",
      marginTop: 15 },
-  closeTermsText: { 
-    color: "#FFFFFF", 
-    fontSize: 15, 
+  closeTermsText: {
+    color: "#FFFFFF",
+    fontSize: 15,
     fontWeight: "700" },
 });

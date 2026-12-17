@@ -4,6 +4,7 @@ import {
   FlatList,
   Image,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -98,7 +99,7 @@ export default function Portfolio({ navigation }) {
     if (activeImageIndex >= detailImages.length - 1) return;
     const nextIndex = activeImageIndex + 1;
     setActiveImageIndex(nextIndex);
-    galleryRef.current?.scrollToIndex({ index: nextIndex, animated: true });
+    galleryRef.current?.scrollTo({ x: nextIndex * galleryWidth, animated: true });
   };
 
   const renderProject = ({ item }) => (
@@ -119,7 +120,7 @@ export default function Portfolio({ navigation }) {
           <Text style={[styles.projectTitle, { color: ink }]} numberOfLines={1}>{item.title}</Text>
           <Ionicons name="chevron-forward" size={22} color="#7A5134" />
         </View>
-        <Text style={styles.category}>{item.category || "Architecture & Design"}</Text>
+        <Text style={styles.category}>{[item.design_style, item.building_type].filter(Boolean).join(" · ") || item.category || "Architecture & Design"}</Text>
         {!!item.location && (
           <View style={styles.locationRow}>
             <Ionicons name="location-outline" size={15} color={muted} />
@@ -190,23 +191,29 @@ export default function Portfolio({ navigation }) {
                 <Ionicons name="close" size={26} color={muted} />
               </TouchableOpacity>
             </View>
+            <ScrollView
+              style={styles.detailScroll}
+              contentContainerStyle={styles.detailScrollContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
             {detailImages.length > 0 ? (
               <>
-                <FlatList
+                <ScrollView
                   ref={galleryRef}
-                  data={detailImages}
                   horizontal
                   pagingEnabled
-                  keyExtractor={(uri, index) => `${uri}-${index}`}
                   showsHorizontalScrollIndicator={false}
                   style={{ width: galleryWidth }}
                   onMomentumScrollEnd={(event) => {
                     const index = Math.round(event.nativeEvent.contentOffset.x / galleryWidth);
                     setActiveImageIndex(index);
                   }}
-                  getItemLayout={(_, index) => ({ length: galleryWidth, offset: galleryWidth * index, index })}
-                  renderItem={({ item }) => <Image source={{ uri: item }} style={[styles.detailImage, { width: galleryWidth }]} />}
-                />
+                >
+                  {detailImages.map((imageUri, index) => (
+                    <Image key={`${imageUri}-${index}`} source={{ uri: imageUri }} style={[styles.detailImage, { width: galleryWidth }]} />
+                  ))}
+                </ScrollView>
                 {detailImages.length > 1 && (
                   <View style={styles.galleryControls}>
                     <Text style={[styles.galleryCount, { color: muted }]}>{activeImageIndex + 1} / {detailImages.length}</Text>
@@ -227,11 +234,12 @@ export default function Portfolio({ navigation }) {
               </View>
             )}
             <Text style={[styles.detailTitle, { color: ink }]}>{selectedProject.title}</Text>
-            <Text style={styles.category}>{selectedProject.category || "Architecture & Design"}</Text>
+            <Text style={styles.category}>{[selectedProject.design_style, selectedProject.building_type].filter(Boolean).join(" · ") || selectedProject.category || "Architecture & Design"}</Text>
             {!!selectedProject.description && <Text style={[styles.detailDescription, { color: muted }]}>{selectedProject.description}</Text>}
             {!!selectedProject.location && <View style={styles.detailInfoRow}><Ionicons name="location-outline" size={18} color="#7A5134" /><View style={styles.detailInfoText}><Text style={[styles.detailInfoLabel, { color: muted }]}>Project area / location</Text><Text style={[styles.detailMeta, { color: ink }]}>{selectedProject.location}</Text></View></View>}
             {!!selectedProject.area_size && <View style={styles.detailInfoRow}><Ionicons name="resize-outline" size={18} color="#7A5134" /><View style={styles.detailInfoText}><Text style={[styles.detailInfoLabel, { color: muted }]}>Area size</Text><Text style={[styles.detailMeta, { color: ink }]}>{selectedProject.area_size}</Text></View></View>}
             {!!selectedProject.services && <Text style={[styles.detailMeta, { color: muted }]}>Services: {selectedProject.services}</Text>}
+            </ScrollView>
           </View>
         </View>
       )}
@@ -270,6 +278,8 @@ const styles = StyleSheet.create({
   sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
   sheetTitle: { fontSize: 20, fontWeight: "700" },
   detailImage: { height: 190, borderRadius: 14, resizeMode: "cover" },
+  detailScroll: { flexShrink: 1, minHeight: 0 },
+  detailScrollContent: { paddingBottom: 10 },
   galleryControls: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 10 },
   galleryCount: { fontSize: 13 },
   nextImageButton: { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "#7A5134", borderRadius: 9, paddingHorizontal: 13, paddingVertical: 9 },

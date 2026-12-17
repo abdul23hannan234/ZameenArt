@@ -1,5 +1,9 @@
+import { supabase, supabaseUrl } from "../../Supabase";
+import { recordTemplateAction } from "./recordTemplateAction";
+import Alert from "./LocalizedAlert";
+
 const showMessage = (message) => {
-  if (typeof window !== "undefined") window.alert(message);
+  Alert.alert("", message);
 };
 
 const downloadFromBrowser = async (url, title) => {
@@ -17,20 +21,64 @@ const downloadFromBrowser = async (url, title) => {
 
 export const downloadDesignImage = downloadFromBrowser;
 
-export const saveDesignImage = async (url, title) => {
-  await downloadFromBrowser(url, title);
-  showMessage("Design saved to your device downloads.");
+export const downloadTemplateImages = async (images, title, templateId) => {
+  const availableImages = (images || []).filter((image) => image?.image);
+  if (!availableImages.length) return;
+
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) throw new Error("Please allow pop-ups to create the combined PDF.");
+  const escapeHtml = (value) => String(value || "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
+  const pages = availableImages.map((image, index) => `
+    <section class="page">
+      <h2>${escapeHtml(image.type || `Design ${index + 1}`)}</h2>
+      <img src="${escapeHtml(image.image)}" />
+    </section>
+  `).join("");
+  printWindow.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+    <style>
+      @page { size: A4 portrait; margin: 12mm; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: Arial, sans-serif; color: #38291f; }
+      .page { height: 270mm; display: flex; flex-direction: column; page-break-after: always; break-after: page; }
+      .page:last-child { page-break-after: auto; break-after: auto; }
+      h2 { margin: 0 0 8mm; font-size: 18pt; }
+      img { width: 100%; height: 235mm; object-fit: contain; }
+    </style></head><body>${pages}<script>
+      window.addEventListener('load', async () => {
+        await Promise.all(Array.from(document.images, image => image.decode().catch(() => {})));
+        window.print();
+      });
+    </script></body></html>`);
+  printWindow.document.close();
+  return recordTemplateAction(templateId, "download");
 };
 
-export const shareDesignLink = async (url, title, designType) => {
+export const saveDesignImage = async (url, title, templateId) => {
+  await downloadFromBrowser(url, title);
+  showMessage("Design saved to your device downloads.");
+  return recordTemplateAction(templateId, "save");
+};
+
+export const shareTemplateLink = async (templateId, title) => {
+  const { data: shareToken, error } = await supabase.rpc("create_template_public_share", {
+    p_template_id: templateId,
+  });
+  if (error || !shareToken) throw error || new Error("Could not create a public link for this design.");
+
+  const shareUrl = `${supabaseUrl}/functions/v1/share-template?shareToken=${encodeURIComponent(shareToken)}`;
   if (typeof navigator !== "undefined" && navigator.share) {
-    await navigator.share({ title, text: `${title} — ${designType}`, url });
-    return;
+    await navigator.share({ title, text: title, url: shareUrl });
+    return recordTemplateAction(templateId, "share");
   }
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(url);
-    showMessage("Design link copied. You can paste and share it.");
-    return;
+    await navigator.clipboard.writeText(shareUrl);
+    const recorded = await recordTemplateAction(templateId, "share");
+    showMessage("Template link copied. You can paste it into any app, including email.");
+    return recorded;
   }
-  if (typeof window !== "undefined") window.prompt("Copy this design link", url);
+  if (typeof window !== "undefined") {
+    const copied = window.prompt("Copy this template link", shareUrl);
+    if (copied !== null) return recordTemplateAction(templateId, "share");
+  }
+  return true;
 };

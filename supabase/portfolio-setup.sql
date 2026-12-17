@@ -1,6 +1,12 @@
 -- Run in Supabase Dashboard > SQL Editor.
 -- MyProfile saves the architect's project list as JSON in public_profile.portfolio.
 
+-- Profile and portfolio image URLs are shared with other app users, so this
+-- bucket must allow public reads. Uploads still require authenticated policies.
+insert into storage.buckets (id, name, public)
+values ('public-profile', 'public-profile', true)
+on conflict (id) do update set public = true;
+
 alter table public.public_profile
   add column if not exists portfolio jsonb not null default '[]'::jsonb;
 

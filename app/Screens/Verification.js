@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, TextInput, TouchableOpacity, ImageBackground, StyleSheet, Dimensions } from 'react-native';
+import { View, TouchableOpacity, ImageBackground, StyleSheet, Dimensions } from 'react-native';
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 
 const { width, height } = Dimensions.get('window');
@@ -38,7 +39,7 @@ const Verification = ({ navigation }) => {
           <View style={styles.form}>
 
             {/* Verification Input */}
-            <TextInput
+            <LocalizedTextInput
               style={styles.input}
               placeholder="Enter Code"
               placeholderTextColor="#555"

@@ -26,7 +26,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { createClient } from "@supabase/supabase-js";
 
-const supabaseUrl = "https://bujyoowtdiyhzxhtwhwv.supabase.co";
+export const supabaseUrl = "https://bujyoowtdiyhzxhtwhwv.supabase.co";
 
 const supabaseKey =
   "sb_publishable_vaRqLDj6H3XXZFXdIFjpsA_mST1XOVP";

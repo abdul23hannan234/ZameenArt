@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { View, StyleSheet, SafeAreaView, TextInput, ScrollView, ImageBackground, Image, TouchableOpacity, Dimensions, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, SafeAreaView, ScrollView, ImageBackground, Image, TouchableOpacity, Dimensions, useWindowDimensions } from 'react-native';
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 
 import { Ionicons } from "@expo/vector-icons";
@@ -144,7 +145,7 @@ export default function Home({ navigation }) {
               color="#6B4A35"
             />
 
-            <TextInput
+            <LocalizedTextInput
               placeholder="Search designs, styles or keywords..."
               placeholderTextColor={darkMode ? theme.subText : "#777"}
               style={[styles.searchInput, darkMode && { color: theme.text }]}
@@ -175,11 +176,7 @@ export default function Home({ navigation }) {
           <View style={styles.cardsRow}>
             {visibleDesigns.map((item) => (
               <View key={item.category} style={[styles.card, isTabletLayout && { width: tabletCardWidth }, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
-                <Image source={item.image} style={[styles.cardImage, isTabletLayout && { height: 170 }]} resizeMode="cover" />
-                <View style={styles.cardBottom}>
-                  <Text style={styles.cardTitle}>{item.type}</Text>
-                  <Text style={styles.cardSubTitle}>{item.category}</Text>
-                </View>
+                <Image source={item.image} style={styles.cardImage} resizeMode="cover" />
               </View>
             ))}
           </View>
@@ -298,6 +295,7 @@ const styles = StyleSheet.create({
   },
 
   header: {
+    marginTop: 35,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -454,29 +452,7 @@ const styles = StyleSheet.create({
 
   cardImage: {
     width: "100%",
-    height: 110,
-  },
-
-  cardBottom: {
-    minHeight: 58,
-    backgroundColor: "#6B4A35",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 8,
-  },
-
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
-
-  cardSubTitle: {
-    fontSize: 10,
-    fontWeight: "500",
-    color: "#FFFFFF",
-    textAlign: "center",
-    marginTop: 3,
+    height: 95,
   },
 
   /* STYLE BUTTONS */

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, TextInput, SafeAreaView, StatusBar, Alert } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, SafeAreaView, StatusBar } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 
 const ChangePassword= () => {
@@ -60,7 +62,7 @@ const ChangePassword= () => {
         </Text>
 
         {/* Current Password */}
-        <TextInput
+        <LocalizedTextInput
           placeholder="Current password (Updated 5/21/2025)"
           placeholderTextColor="#8E8E93"
           secureTextEntry
@@ -70,7 +72,7 @@ const ChangePassword= () => {
         />
 
         {/* New Password */}
-        <TextInput
+        <LocalizedTextInput
           placeholder="New password"
           placeholderTextColor="#8E8E93"
           secureTextEntry
@@ -80,7 +82,7 @@ const ChangePassword= () => {
         />
 
         {/* Retype Password */}
-        <TextInput
+        <LocalizedTextInput
           placeholder="Re-type new password"
           placeholderTextColor="#8E8E93"
           secureTextEntry

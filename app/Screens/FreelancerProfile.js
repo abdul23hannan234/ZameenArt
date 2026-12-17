@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, StyleSheet, ScrollView, Image, TouchableOpacity, StatusBar, Dimensions, Modal, ActivityIndicator } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
 import Text from './ThemedText';
 import { useTheme } from "../Theme/ThemeProvider";
 import { supabase } from "../../Supabase";
 
 import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
+import * as Linking from "expo-linking";
+import ProjectComplaint from "../components/ProjectComplaint";
 
 const { width, height } = Dimensions.get("window");
 
@@ -25,13 +29,26 @@ const formatDate = (value) => {
 const FreelancerProfile = ({ navigation, route }) => {
   const { theme, darkMode } = useTheme();
 
+  useEffect(() => navigation.addListener("blur", () => {
+    if (typeof document !== "undefined" && document.activeElement?.blur) {
+      document.activeElement.blur();
+    }
+  }), [navigation]);
+
   const architectId = route?.params?.architectId;
 
   // Search screen se aaya hua data foran dikhao, phir fresh data load karo
   const [item, setItem] = useState(route?.params?.architect || null);
   const [reviews, setReviews] = useState([]);
+  const [reviewsError, setReviewsError] = useState("");
   const [loading, setLoading] = useState(!route?.params?.architect);
   const [unavailable, setUnavailable] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
+  const [activeComplaintProject, setActiveComplaintProject] = useState(null);
+  const [showViewsModal, setShowViewsModal] = useState(false);
+  const [loadingComplaintProjects, setLoadingComplaintProjects] = useState(false);
+  const [profileViewCount, setProfileViewCount] = useState(null);
 
   // ================= PROJECT POPUP =================
 
@@ -46,58 +63,92 @@ const FreelancerProfile = ({ navigation, route }) => {
       return;
     }
 
-    const [profileResult, reviewsResult] = await Promise.all([
-      supabase
+    try {
+      const profileResult = await supabase
         .from("available_architects")
-        .select("*")
+        .select("id, display_name, city, profile_image_url, is_available")
         .eq("id", architectId)
-        .maybeSingle(),
-      supabase
-        .from("architect_reviews")
-        .select("*")
-        .eq("architect_id", architectId)
-        .order("completed_at", { ascending: false }),
-    ]);
+        .maybeSingle();
 
-    if (profileResult.data) {
-      const [publicResult, accountResult] = await Promise.all([
-        supabase
-          .from("public_profile")
-          .select("id, display_name, headline, bio, city, specialization, experience_years, profile_image_url, portfolio, tools")
-          .eq("id", architectId)
-          .maybeSingle(),
-        supabase
-          .from("users")
-          .select("full_name, surname")
-          .eq("id", architectId)
-          .maybeSingle(),
-      ]);
-      const publicProfile = publicResult.data || {};
-      const accountProfile = accountResult.data || {};
-      const accountName = [accountProfile.full_name, accountProfile.surname].filter(Boolean).join(" ");
-      setItem({
-        ...profileResult.data,
-        ...publicProfile,
-        display_name: publicProfile.display_name || profileResult.data.display_name || accountName || "Freelancer",
-        city: publicProfile.city || profileResult.data.city || "",
-        profile_image_url: publicProfile.profile_image_url || profileResult.data.profile_image_url || "",
-        portfolio: publicProfile.portfolio || profileResult.data.portfolio || [],
-      });
+      if (profileResult.data) {
+        const [publicResult, accountResult, joinedAtResult] = await Promise.all([
+          supabase
+            .from("public_profile")
+            .select("id, display_name, headline, bio, city, specialization, experience_years, profile_image_url, portfolio, tools, architecture_fee, interior_design_fee, exterior_design_fee")
+            .eq("id", architectId)
+            .maybeSingle(),
+          supabase
+            .from("users")
+            .select("full_name, surname")
+            .eq("id", architectId)
+            .maybeSingle(),
+          supabase.rpc("get_architect_joined_at", { target_architect_id: architectId }),
+        ]);
+        const publicProfile = publicResult.data || {};
+        const accountProfile = accountResult.data || {};
+        const accountName = [accountProfile.full_name, accountProfile.surname].filter(Boolean).join(" ");
+        setItem({
+          ...profileResult.data,
+          ...publicProfile,
+          display_name: publicProfile.display_name || profileResult.data.display_name || accountName || "Freelancer",
+          city: publicProfile.city || profileResult.data.city || "",
+          profile_image_url: publicProfile.profile_image_url || profileResult.data.profile_image_url || "",
+          created_at: joinedAtResult.error ? (profileResult.data.created_at || null) : joinedAtResult.data,
+          portfolio: publicProfile.portfolio || profileResult.data.portfolio || [],
+        });
+        setUnavailable(false);
+      } else if (!profileResult.error) {
+        // Ab available nahi (hide ya approval hata di gayi)
+        setUnavailable(true);
+      } else {
+        console.warn("Could not refresh architect profile:", profileResult.error.message);
+      }
+
+    } catch (error) {
+      console.warn("Could not load architect profile:", error?.message);
       setUnavailable(false);
-    } else if (!profileResult.error) {
-      // Ab available nahi (hide ya approval hata di gayi)
-      setUnavailable(true);
+    } finally {
+      setLoading(false);
     }
+  }, [architectId]);
 
-    if (!reviewsResult.error) {
-      setReviews(reviewsResult.data || []);
+  const loadReviews = useCallback(async () => {
+    if (!architectId) return;
+    setReviewsError("");
+    const { data, error } = await supabase
+      .from("architect_reviews")
+      .select("id, project_id, project_name, project_type, location, rating, review, completed_at")
+      .eq("architect_id", architectId)
+      .order("completed_at", { ascending: false });
+    if (error) {
+      console.warn("Could not load architect reviews:", error.message);
+      setReviewsError(error.message || "Review records could not be loaded.");
+      return;
     }
-    setLoading(false);
+    setReviews(data || []);
   }, [architectId]);
 
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
+
+  useEffect(() => navigation.addListener("focus", loadProfile), [navigation, loadProfile]);
+
+  useEffect(() => {
+    if (!architectId) return undefined;
+    const channel = supabase
+      .channel(`public-profile-prices-${architectId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'public_profile',
+        filter: `id=eq.${architectId}`,
+      }, ({ new: publicProfile }) => {
+        setItem((previous) => previous ? { ...previous, ...publicProfile } : previous);
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [architectId]);
 
   if (loading) {
     return (
@@ -127,6 +178,11 @@ const FreelancerProfile = ({ navigation, route }) => {
   const name = /^ar\.?\s/i.test(rawName) ? rawName : `Ar. ${rawName}`;
 
   const specialties = Array.isArray(item.specialization) ? item.specialization : [];
+  const serviceFees = [
+    { key: "architecture_fee", label: "Architecture Fee", value: item.architecture_fee },
+    { key: "interior_design_fee", label: "Interior Design Fee", value: item.interior_design_fee },
+    { key: "exterior_design_fee", label: "Exterior Design Fee", value: item.exterior_design_fee },
+  ].filter((service) => service.value != null && service.value !== "");
   const tools = Array.isArray(item.tools) ? item.tools : [];
   const portfolio = Array.isArray(item.portfolio)
     ? item.portfolio.map((entry) =>
@@ -150,6 +206,70 @@ const FreelancerProfile = ({ navigation, route }) => {
     setSelectedPortfolioProject(project);
     setPortfolioImageIndex(0);
   };
+
+  const openProfileComplaint = async () => {
+    setLoadingComplaintProjects(true);
+    try {
+      const { data: { user } = {} } = await supabase.auth.getUser();
+      if (!user) {
+        Alert.alert("Sign in required", "Please sign in to report this architect.");
+        return;
+      }
+      setActiveComplaintProject({ id: null, client_id: user.id, architect_id: item.id });
+      setShowProfileMenu(false);
+    } catch (error) {
+      Alert.alert("Could not open complaint", error?.message || "Please try again.");
+    } finally {
+      setLoadingComplaintProjects(false);
+    }
+  };
+
+  const openViews = async () => {
+    setShowProfileMenu(false);
+    setShowViewsModal(true);
+    const { data: count, error } = await supabase.rpc("get_architect_profile_view_count", {
+      target_architect_id: item.id,
+    });
+    if (error) {
+      Alert.alert("Views unavailable", "Apply the architect profile views SQL migration to enable this counter.");
+      setProfileViewCount(null);
+      return;
+    }
+    setProfileViewCount(count || 0);
+  };
+
+  const copyProfileUrl = async () => {
+    const profileUrl = Linking.createURL(`architect/${encodeURIComponent(item.id)}`);
+    await Clipboard.setStringAsync(profileUrl);
+    setShowProfileMenu(false);
+    Alert.alert("Profile link copied", "You can now share this profile link.");
+  };
+
+  const openAboutAccount = () => {
+    setShowProfileMenu(false);
+    setShowAboutModal(true);
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const recordProfileView = async () => {
+      if (!architectId) return;
+      const { data: { user } = {} } = await supabase.auth.getUser();
+      if (cancelled || !user || user.user_metadata?.role !== "client" || String(user.id) === String(architectId)) return;
+      const { error } = await supabase.from("architect_profile_views").insert({
+        architect_id: architectId,
+        viewer_id: user.id,
+      });
+      if (!error && !cancelled) {
+        const { data: count } = await supabase.rpc("get_architect_profile_view_count", {
+          target_architect_id: architectId,
+        });
+        if (!cancelled) setProfileViewCount(count || 0);
+      }
+    };
+    recordProfileView();
+    return () => { cancelled = true; };
+  }, [architectId]);
 
   const portfolioImages = selectedPortfolioProject?.images || [];
   const showNextPortfolioImage = () => {
@@ -194,6 +314,15 @@ const FreelancerProfile = ({ navigation, route }) => {
               size={24}
               color="#fff"
             />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.profileMenuButton}
+            onPress={() => setShowProfileMenu(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Open profile menu"
+          >
+            <Ionicons name="ellipsis-vertical" size={22} color="#fff" />
           </TouchableOpacity>
 
           <Image
@@ -245,10 +374,13 @@ const FreelancerProfile = ({ navigation, route }) => {
               <TouchableOpacity
                 style={styles.primaryBtn}
                 activeOpacity={0.8}
-                onPress={() => setShowProjects(true)}
+                onPress={() => {
+                  setShowProjects(true);
+                  loadReviews();
+                }}
               >
                 <Text style={styles.primaryText}>
-                  View Projects
+                  Reviews
                 </Text>
               </TouchableOpacity>
 
@@ -276,14 +408,29 @@ const FreelancerProfile = ({ navigation, route }) => {
 
         {/* ================= SERVICES (specializations) ================= */}
 
-        {specialties.length > 0 && (
+        {(specialties.length > 0 || serviceFees.length > 0) && (
           <View style={styles.section}>
 
             <Text style={styles.sectionTitle}>
               Architect Services
             </Text>
 
-            {specialties.map((title, index) => (
+            {serviceFees.length > 0 ? serviceFees.map((service, index) => (
+              <View
+                key={service.key}
+                style={[styles.card, styles.serviceFeeCard, darkMode && { backgroundColor: theme.card }]}
+              >
+                <Ionicons
+                  name={SERVICE_ICONS[index % SERVICE_ICONS.length]}
+                  size={26}
+                  color="#6D4D35"
+                />
+                <View style={styles.serviceFeeCopy}>
+                  <Text style={[styles.cardTitle, styles.serviceFeeCardTitle]}>{service.label}</Text>
+                  <Text style={styles.serviceFeeAmount}>PKR {Number(service.value).toLocaleString()} <Text style={styles.serviceFeeUnit}>/ Marla</Text></Text>
+                </View>
+              </View>
+            )) : specialties.map((title, index) => (
 
               <View
                 key={`${title}-${index}`}
@@ -392,6 +539,12 @@ const FreelancerProfile = ({ navigation, route }) => {
                 <Text style={styles.cardTitle}>
                   {project.title}
                 </Text>
+
+                {!!(project.design_style || project.building_type) && (
+                  <Text style={styles.projectType}>
+                    {[project.design_style, project.building_type].filter(Boolean).join(" · ")}
+                  </Text>
+                )}
 
                 {!!project.description && (
                   <Text style={styles.cardDesc}>
@@ -544,9 +697,15 @@ const FreelancerProfile = ({ navigation, route }) => {
               contentContainerStyle={styles.projectList}
             >
 
-              {reviews.length === 0 && (
+              {!!reviewsError && (
                 <Text style={styles.emptyProjects}>
-                  No completed projects yet.
+                  Reviews could not be loaded: {reviewsError}
+                </Text>
+              )}
+
+              {!reviewsError && reviews.length === 0 && (
+                <Text style={styles.emptyProjects}>
+                  No client reviews yet. Reviews submitted for completed projects will appear here.
                 </Text>
               )}
 
@@ -672,6 +831,111 @@ const FreelancerProfile = ({ navigation, route }) => {
       </Modal>
 
       <Modal
+        visible={showProfileMenu}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowProfileMenu(false)}
+      >
+        <TouchableOpacity style={styles.profileMenuBackdrop} activeOpacity={1} onPress={() => setShowProfileMenu(false)}>
+          <View style={[styles.profileMenuSheet, styles.profileOptionsSheet, darkMode && { backgroundColor: theme.card }]}>
+            <View style={styles.profileMenuHeader}>
+              <Text style={styles.profileMenuTitle}>Profile options</Text>
+              <TouchableOpacity onPress={() => setShowProfileMenu(false)} accessibilityLabel="Close profile menu">
+                <Ionicons name="close" size={22} color={darkMode ? theme.subText : "#555"} />
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={styles.profileMenuOption} onPress={openAboutAccount}>
+              <Ionicons name="person-circle-outline" size={20} color="#704329" />
+              <Text style={styles.profileMenuOptionText}>About this Account</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.profileMenuOption} onPress={openViews}>
+              <Ionicons name="eye-outline" size={20} color="#704329" />
+              <Text style={styles.profileMenuOptionText}>Views</Text>
+              {profileViewCount != null && <Text style={styles.profileViewsBadge}>{profileViewCount}</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.profileMenuOption} onPress={openProfileComplaint} disabled={loadingComplaintProjects}>
+              {loadingComplaintProjects ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name="flag-outline" size={20} color="#704329" />}
+              <Text style={styles.profileMenuOptionText}>Complaints</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.profileMenuOption} onPress={copyProfileUrl}>
+              <Ionicons name="copy-outline" size={20} color="#704329" />
+              <Text style={styles.profileMenuOptionText}>Copy profile URL</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {activeComplaintProject && (
+        <ProjectComplaint
+          projectId={activeComplaintProject.id}
+          currentUserId={activeComplaintProject.client_id}
+          clientId={activeComplaintProject.client_id}
+          architectId={activeComplaintProject.architect_id}
+          autoOpen
+          onClose={() => setActiveComplaintProject(null)}
+        />
+      )}
+
+      <Modal visible={showViewsModal} transparent animationType="fade" onRequestClose={() => setShowViewsModal(false)}>
+        <View style={styles.viewsBackdrop}>
+          <View style={[styles.viewsCard, darkMode && { backgroundColor: theme.card }]}>
+            <TouchableOpacity style={styles.viewsClose} onPress={() => setShowViewsModal(false)} accessibilityLabel="Close views">
+              <Ionicons name="close" size={22} color={darkMode ? theme.subText : "#555"} />
+            </TouchableOpacity>
+            <Ionicons name="eye-outline" size={30} color="#704329" />
+            <Text style={styles.viewsCount}>{profileViewCount == null ? "—" : profileViewCount}</Text>
+            <Text style={styles.profileMenuHint}>Profile views</Text>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showAboutModal} animationType="slide" onRequestClose={() => setShowAboutModal(false)}>
+        <View style={[styles.aboutProfileScreen, darkMode && { backgroundColor: theme.background }]}>
+          <View style={styles.aboutProfileHeader}>
+            <TouchableOpacity onPress={() => setShowAboutModal(false)} accessibilityLabel="Back from about profile">
+              <Ionicons name="arrow-back" size={25} color={darkMode ? theme.text : "#111111"} />
+            </TouchableOpacity>
+            <Text style={[styles.aboutProfileHeading, darkMode && { color: theme.text }]}>About this profile</Text>
+          </View>
+
+          <View style={styles.aboutProfileIdentity}>
+            <Image
+              source={item.profile_image_url ? { uri: item.profile_image_url } : require("../../assets/images/pm 3.png")}
+              style={styles.aboutProfileAvatar}
+            />
+            <Text style={[styles.aboutProfileName, darkMode && { color: theme.text }]}>{rawName}</Text>
+            <Text style={styles.aboutProfileDescription}>
+              To help keep our community authentic, we show information about profiles on ZameenArt.
+            </Text>
+          </View>
+
+          <View style={styles.aboutProfileDetails}>
+            <View style={styles.aboutProfileRow}>
+              <Ionicons name="calendar-outline" size={27} color={darkMode ? theme.text : "#111111"} />
+              <View style={styles.aboutProfileRowCopy}>
+                <Text style={[styles.aboutProfileLabel, darkMode && { color: theme.text }]}>Date joined</Text>
+                <Text style={styles.aboutProfileValue}>{formatDate(item.created_at) || "Date unavailable"}</Text>
+              </View>
+            </View>
+            <View style={styles.aboutProfileRow}>
+              <Ionicons name="location-outline" size={29} color={darkMode ? theme.text : "#111111"} />
+              <View style={styles.aboutProfileRowCopy}>
+                <Text style={[styles.aboutProfileLabel, darkMode && { color: theme.text }]}>Account based in</Text>
+                <Text style={styles.aboutProfileValue}>{item.city || "Pakistan"}</Text>
+              </View>
+            </View>
+            <View style={styles.aboutProfileRow}>
+              <Ionicons name="person-outline" size={28} color={darkMode ? theme.text : "#111111"} />
+              <View style={styles.aboutProfileRowCopy}>
+                <Text style={[styles.aboutProfileLabel, darkMode && { color: theme.text }]}>Former usernames</Text>
+                <Text style={styles.aboutProfileValue}>No history available</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
         visible={!!selectedPortfolioProject}
         transparent
         animationType="slide"
@@ -727,6 +991,11 @@ const FreelancerProfile = ({ navigation, route }) => {
 
             <ScrollView showsVerticalScrollIndicator={false}>
               <Text style={styles.portfolioDetailTitle}>{selectedPortfolioProject?.title || "Project"}</Text>
+              {!!(selectedPortfolioProject?.design_style || selectedPortfolioProject?.building_type) && (
+                <Text style={styles.projectType}>
+                  {[selectedPortfolioProject.design_style, selectedPortfolioProject.building_type].filter(Boolean).join(" · ")}
+                </Text>
+              )}
               {!!selectedPortfolioProject?.description && (
                 <Text style={styles.portfolioDetailDescription}>{selectedPortfolioProject.description}</Text>
               )}
@@ -794,6 +1063,19 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 45,
     left: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "center",
+    alignItems: "center",
+    zIndex: 10,
+  },
+
+  profileMenuButton: {
+    position: "absolute",
+    top: 45,
+    right: 20,
     width: 42,
     height: 42,
     borderRadius: 21,
@@ -893,12 +1175,31 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
 
+  serviceFeeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 88,
+  },
+
+  serviceFeeCopy: { flex: 1, marginLeft: 12 },
+
+  serviceFeeAmount: {
+    marginTop: 6,
+    color: "#6D4D35",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+
+  serviceFeeUnit: { color: "#82776F", fontSize: 12, fontWeight: "400" },
+
   cardTitle: {
     fontSize: width * 0.05,
     fontWeight: "700",
     color: "#6D4D35",
     marginTop: 10,
   },
+
+  serviceFeeCardTitle: { marginTop: 0, fontSize: 16 },
 
   cardDesc: {
     color: "#666",
@@ -1007,8 +1308,8 @@ const styles = StyleSheet.create({
 
   projectModal: {
     backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
     height: "82%",
     paddingHorizontal: 20,
     paddingTop: 20,
@@ -1029,6 +1330,202 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 18,
     paddingBottom: 30,
+  },
+
+  profileMenuBackdrop: {
+    flex: 1,
+    justifyContent: "flex-start",
+    paddingTop: 25,
+    paddingHorizontal: 16,
+    backgroundColor: "rgba(0,0,0,0.42)",
+  },
+
+  profileMenuSheet: {
+    maxHeight: "72%",
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: "#FFFFFF",
+  },
+
+  profileOptionsSheet: {
+    width: 180,
+    alignSelf: "flex-end",
+  },
+
+  profileMenuHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+
+  profileMenuTitle: {
+    color: "#6D4D35",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  profileMenuHint: {
+    color: "#777",
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 8,
+  },
+
+  profileMenuOption: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "#E9E1DB",
+  },
+
+  profileMenuOptionText: {
+    flex: 1,
+    color: "#3B2E27",
+    fontSize: 14,
+    fontWeight: "600",
+    marginLeft: 12,
+  },
+
+  profileViewsBadge: {
+    color: "#704329",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+
+  viewsBackdrop: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+    backgroundColor: "rgba(0,0,0,0.5)",
+  },
+
+  viewsCard: {
+    width: "100%",
+    alignItems: "center",
+    padding: 28,
+    borderRadius: 18,
+    backgroundColor: "#FFFFFF",
+  },
+
+  viewsClose: {
+    position: "absolute",
+    top: 12,
+    right: 12,
+    padding: 4,
+  },
+
+  viewsCount: {
+    color: "#3B2E27",
+    fontSize: 32,
+    fontWeight: "800",
+    marginTop: 8,
+  },
+
+  aboutProfileScreen: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    paddingTop: 18,
+  },
+
+  aboutProfileHeader: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 20,
+  },
+
+  aboutProfileHeading: {
+    marginLeft: 24,
+    color: "#111111",
+    fontSize: 21,
+    fontWeight: "700",
+  },
+
+  aboutProfileIdentity: {
+    alignItems: "center",
+    paddingHorizontal: 28,
+    paddingTop: 54,
+  },
+
+  aboutProfileAvatar: {
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    backgroundColor: "#EAE6E2",
+  },
+
+  aboutProfileName: {
+    marginTop: 28,
+    color: "#111111",
+    fontSize: 23,
+    fontWeight: "700",
+  },
+
+  aboutProfileDescription: {
+    maxWidth: 360,
+    marginTop: 18,
+    color: "#777777",
+    fontSize: 15,
+    lineHeight: 21,
+    textAlign: "center",
+  },
+
+  aboutProfileDetails: {
+    marginTop: 48,
+    paddingHorizontal: 28,
+    gap: 34,
+  },
+
+  aboutProfileRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  aboutProfileRowCopy: {
+    marginLeft: 22,
+  },
+
+  aboutProfileLabel: {
+    color: "#111111",
+    fontSize: 19,
+    fontWeight: "500",
+  },
+
+  aboutProfileValue: {
+    marginTop: 3,
+    color: "#777777",
+    fontSize: 17,
+  },
+
+  complaintProjectList: {
+    flexGrow: 0,
+  },
+
+  complaintProjectRow: {
+    padding: 10,
+    marginTop: 8,
+    borderRadius: 12,
+    backgroundColor: "#F8F5F2",
+  },
+
+  complaintProjectCopy: {
+    marginBottom: 4,
+  },
+
+  complaintProjectName: {
+    color: "#3B2E27",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  complaintProjectType: {
+    color: "#888",
+    fontSize: 12,
+    marginTop: 2,
   },
 
   portfolioDetailHeader: {
@@ -1138,7 +1635,7 @@ const styles = StyleSheet.create({
   },
 
   modalTitle: {
-    fontSize: 22,
+    fontSize: 15,
     fontWeight: "700",
     color: "#3B2E27",
   },

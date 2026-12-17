@@ -1,23 +1,24 @@
 import React, { useEffect } from 'react';
-import { View, ImageBackground, Image, StyleSheet } from 'react-native';
+import { View, Image, StyleSheet } from 'react-native';
 import Text from './ThemedText';
 
 const SplashScreen = ({ navigation }) => {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      navigation.replace('Started');
+      navigation.replace('AboutScreen');
     }, 3000);
 
     return () => clearTimeout(timer);
   }, []);
 
   return (
-    <ImageBackground
-      source={require('../../assets/images/bg image.png')}
-      resizeMode="cover"
-      style={styles.background}
-    >
+    <View style={styles.background}>
+      <Image
+        source={require('../../assets/images/bg image.png')}
+        resizeMode="stretch"
+        style={styles.backgroundImage}
+      />
       <View style={styles.container}>
 
         <Image
@@ -30,7 +31,7 @@ const SplashScreen = ({ navigation }) => {
         </Text>
 
       </View>
-    </ImageBackground>
+    </View>
   );
 };
 
@@ -40,6 +41,13 @@ const styles = StyleSheet.create({
   background: {
     flex: 1,
     width: '100%',
+    height: '100%',
+  },
+
+  backgroundImage: {
+    ...StyleSheet.absoluteFillObject,
+    width: '100%',
+    height: '100%',
   },
 
   container: {

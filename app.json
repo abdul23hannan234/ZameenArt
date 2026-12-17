@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "practice",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true
     },
@@ -18,7 +17,6 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.Practice"
     },
@@ -53,10 +51,14 @@
           "icon": "./assets/images/icon.png",
           "color": "#6D4D35",
           "defaultChannel": "custom-sound-channel",
-          "sounds": ["./assets/sounds/custom_sound.wav"]
+          "sounds": [
+            "./assets/sounds/custom_sound.wav"
+          ]
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      "expo-sharing",
+      "expo-asset"
     ],
     "experiments": {
       "reactCompiler": true

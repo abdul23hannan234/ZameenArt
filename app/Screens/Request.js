@@ -1,7 +1,10 @@
-import React, { useState } from "react";
-import { View, StyleSheet, TextInput, TouchableOpacity, ScrollView, Modal, Alert, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState } from "react";
+import { View, StyleSheet, TouchableOpacity, ScrollView, Modal, ActivityIndicator } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { supabase } from '@/Supabase';
+import PakistanCityPicker from '../components/PakistanCityPicker';
 
 // NOTE: this screen must be opened with the architect's id, e.g.
 //   navigation.navigate('Request', { architectId: architect.id })
@@ -18,11 +21,21 @@ const makeUuid = () =>
   });
 
 const Request = ({ navigation, route }) => {
+  useEffect(() => navigation.addListener("blur", () => {
+    if (typeof document !== "undefined" && document.activeElement?.blur) {
+      document.activeElement.blur();
+    }
+  }), [navigation]);
+
   const architectId = route?.params?.architectId ?? route?.params?.architect_id;
+  const [serviceRates, setServiceRates] = useState([]);
+  const [servicesLoading, setServicesLoading] = useState(true);
+  const [selectedServiceKeys, setSelectedServiceKeys] = useState([]);
 
   const [projectType, setProjectType] = useState("");
   const [location, setLocation] = useState("");
   const [area, setArea] = useState("");
+  const [areaUnit, setAreaUnit] = useState("Marla");
   const [requirements, setRequirements] = useState("");
   const [budget, setBudget] = useState("");
 
@@ -40,6 +53,41 @@ const Request = ({ navigation, route }) => {
   const [showSuccessModal, setShowSuccessModal] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadServiceRates = async () => {
+      if (!architectId) {
+        setServicesLoading(false);
+        return;
+      }
+      const { data, error } = await supabase
+        .from("public_profile")
+        .select("architecture_fee, interior_design_fee, exterior_design_fee")
+        .eq("id", architectId)
+        .maybeSingle();
+      if (!active) return;
+      if (error) {
+        console.warn("Could not load architect service rates:", error.message);
+        setServiceRates([]);
+      } else {
+        const rates = [
+          { key: "architecture_fee", label: "Architecture" },
+          { key: "interior_design_fee", label: "Interior Design" },
+          { key: "exterior_design_fee", label: "Exterior Design" },
+        ].filter(({ key }) => data?.[key] != null && Number(data[key]) >= 0);
+        setServiceRates(rates.map((service) => ({ ...service, rate: Number(data[service.key]) })));
+        setSelectedServiceKeys((current) => {
+          const availableKeys = rates.map((service) => service.key);
+          const kept = current.filter((key) => availableKeys.includes(key));
+          return kept.length ? kept : rates[0] ? [rates[0].key] : [];
+        });
+      }
+      setServicesLoading(false);
+    };
+    loadServiceRates();
+    return () => { active = false; };
+  }, [architectId]);
 
   const parseBudget = () => Number(budget.replace(/,/g, "").trim());
 
@@ -76,7 +124,34 @@ const Request = ({ navigation, route }) => {
       return;
     }
 
-    setShowBankModal(true);
+    const normalizedArea = area.replace(/,/g, "").toLowerCase().trim();
+    const areaMatch = normalizedArea.match(/(\d+(?:\.\d+)?)/);
+    const areaValue = areaMatch ? Number(areaMatch[1]) : NaN;
+    const areaMarla = areaUnit === "Kanal"
+      ? areaValue * 20
+      : areaUnit === "Marla" ? areaValue : NaN;
+    const selectedServices = serviceRates.filter((service) => selectedServiceKeys.includes(service.key));
+    if (!selectedServices.length || !Number.isFinite(areaMarla) || areaMarla <= 0) {
+      Alert.alert("Service price unavailable", "Select a priced service and enter the plot area in Marla or Kanal to calculate the amount.");
+      return;
+    }
+    navigation.navigate('AdminAccounts', {
+      architectId,
+      requestData: {
+        project_type: projectType.trim(),
+        location: location.trim(),
+        plot_area: `${area.trim()} ${areaUnit}`,
+        requirements: requirements.trim(),
+        budget: budgetNumber,
+        services: selectedServices.map(({ key, label }) => ({ key, label })),
+        area_marla: areaMarla,
+        floors: floors.trim() || null,
+        bedrooms: bedrooms.trim() || null,
+        bathrooms: bathrooms.trim() || null,
+        deadline: deadline.trim() || null,
+        description: description.trim() || null,
+      },
+    });
   };
 
   const handleBankNext = () => {
@@ -131,7 +206,7 @@ const Request = ({ navigation, route }) => {
           architect_id: architectId,
           project_type: projectType.trim(),
           location: location.trim(),
-          plot_area: area.trim(),
+          plot_area: `${area.trim()} ${areaUnit}`,
           requirements: requirements.trim(),
           budget: parseBudget(),
           floors: floors.trim() || null,
@@ -177,6 +252,7 @@ const Request = ({ navigation, route }) => {
     setProjectType("");
     setLocation("");
     setArea("");
+    setAreaUnit("Marla");
     setRequirements("");
     setBudget("");
     setFloors("");
@@ -222,7 +298,7 @@ const Request = ({ navigation, route }) => {
           Project Type
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.input}
           placeholder="e.g. House, Villa, Office"
           placeholderTextColor="#999"
@@ -235,33 +311,75 @@ const Request = ({ navigation, route }) => {
           Location
         </Text>
 
-        <TextInput
-          style={styles.input}
-          placeholder="Enter project location"
-          placeholderTextColor="#999"
-          value={location}
-          onChangeText={setLocation}
-        />
+        <PakistanCityPicker value={location} onChange={setLocation} fieldStyle={styles.input} />
 
         {/* PLOT AREA */}
         <Text style={styles.label}>
           Plot Area
         </Text>
 
-        <TextInput
-          style={styles.input}
-          placeholder="e.g. 5 Marla, 10 Marla, 1 Kanal"
-          placeholderTextColor="#999"
-          value={area}
-          onChangeText={setArea}
-        />
+        <View style={styles.areaInputRow}>
+          <LocalizedTextInput
+            style={[styles.input, styles.areaNumberInput]}
+            placeholder="Enter plot size"
+            placeholderTextColor="#999"
+            value={area}
+            onChangeText={(value) => setArea(value.replace(/[^0-9.]/g, ""))}
+            keyboardType="decimal-pad"
+          />
+          <View style={styles.areaUnitChoices}>
+            {["Marla", "Kanal"].map((unit) => (
+              <TouchableOpacity
+                key={unit}
+                onPress={() => setAreaUnit(unit)}
+                style={[styles.areaUnitButton, areaUnit === unit && styles.areaUnitButtonSelected]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: areaUnit === unit }}
+              >
+                <Text style={[styles.areaUnitText, areaUnit === unit && styles.areaUnitTextSelected]}>{unit}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        <Text style={styles.areaHint}>Enter plot size and select Marla or Kanal.</Text>
+
+        <Text style={styles.label}>Select Service</Text>
+        {servicesLoading ? (
+          <ActivityIndicator color="#6D4D35" style={styles.serviceLoading} />
+        ) : serviceRates.length ? (
+          <View style={styles.serviceChoices}>
+            {serviceRates.map((service) => {
+              const selected = selectedServiceKeys.includes(service.key);
+              return (
+                <TouchableOpacity
+                  key={service.key}
+                  onPress={() => setSelectedServiceKeys((current) => selected
+                    ? current.filter((key) => key !== service.key)
+                    : [...current, service.key])}
+                  style={[styles.serviceChoice, selected && styles.serviceChoiceSelected]}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.serviceChoiceHeading}>
+                    <Text style={[styles.serviceChoiceTitle, selected && styles.serviceChoiceTitleSelected]}>{service.label}</Text>
+                    <Text style={[styles.serviceCheck, selected && styles.serviceCheckSelected]}>{selected ? "✓" : "＋"}</Text>
+                  </View>
+                  <Text style={[styles.serviceChoiceRate, selected && styles.serviceChoiceRateSelected]}>
+                    PKR {service.rate.toLocaleString()} / Marla
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : (
+          <Text style={styles.serviceUnavailable}>This architect has not added service fees yet.</Text>
+        )}
 
         {/* FLOORS (optional) */}
         <Text style={styles.label}>
           Floors (optional)
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.input}
           placeholder="e.g. 2"
           placeholderTextColor="#999"
@@ -274,7 +392,7 @@ const Request = ({ navigation, route }) => {
           Bedrooms (optional)
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.input}
           placeholder="e.g. 4"
           placeholderTextColor="#999"
@@ -287,7 +405,7 @@ const Request = ({ navigation, route }) => {
           Bathrooms (optional)
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.input}
           placeholder="e.g. 5"
           placeholderTextColor="#999"
@@ -300,7 +418,7 @@ const Request = ({ navigation, route }) => {
           Deadline in Days (optional)
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.input}
           placeholder="e.g. 25"
           placeholderTextColor="#999"
@@ -314,7 +432,7 @@ const Request = ({ navigation, route }) => {
           Project Description (optional)
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.textArea}
           placeholder="Briefly describe the project..."
           placeholderTextColor="#999"
@@ -329,7 +447,7 @@ const Request = ({ navigation, route }) => {
           Project Requirements
         </Text>
 
-        <TextInput
+        <LocalizedTextInput
           style={styles.textArea}
           placeholder="Describe your project requirements..."
           placeholderTextColor="#999"
@@ -349,7 +467,7 @@ const Request = ({ navigation, route }) => {
             PKR
           </Text>
 
-          <TextInput
+          <LocalizedTextInput
             style={styles.budgetInput}
             placeholder="Enter your budget"
             placeholderTextColor="#999"
@@ -397,7 +515,7 @@ const Request = ({ navigation, route }) => {
               Bank ID
             </Text>
 
-            <TextInput
+            <LocalizedTextInput
               style={styles.modalInput}
               placeholder="Enter your Bank ID"
               placeholderTextColor="#999"
@@ -613,6 +731,27 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#222222",
   },
+  areaInputRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  areaNumberInput: { flex: 1 },
+  areaUnitChoices: { flexDirection: "row", borderWidth: 1, borderColor: "#D8D0CA", borderRadius: 10, padding: 3, backgroundColor: "#FAFAFA" },
+  areaUnitButton: { minHeight: 42, paddingHorizontal: 10, borderRadius: 7, justifyContent: "center", alignItems: "center" },
+  areaUnitButtonSelected: { backgroundColor: "#6D4D35" },
+  areaUnitText: { color: "#6D4D35", fontSize: 12, fontWeight: "600" },
+  areaUnitTextSelected: { color: "#FFFFFF" },
+
+  serviceLoading: { marginVertical: 12, alignSelf: "flex-start" },
+  serviceChoices: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  serviceChoice: { minWidth: "47%", flexGrow: 1, borderWidth: 1, borderColor: "#D8D0CA", borderRadius: 12, backgroundColor: "#FAFAFA", padding: 12 },
+  serviceChoiceSelected: { borderColor: "#6D4D35", backgroundColor: "#F4EAE2" },
+  serviceChoiceTitle: { color: "#3B2E27", fontSize: 13, fontWeight: "700" },
+  serviceChoiceTitleSelected: { color: "#6D4D35" },
+  serviceChoiceHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  serviceCheck: { color: "#8A817B", fontSize: 16, fontWeight: "700" },
+  serviceCheckSelected: { color: "#6D4D35" },
+  serviceChoiceRate: { color: "#77716D", fontSize: 11, marginTop: 5 },
+  serviceChoiceRateSelected: { color: "#6D4D35" },
+  serviceUnavailable: { color: "#9A5C45", fontSize: 12, lineHeight: 18, paddingVertical: 8 },
+  areaHint: { color: "#77716D", fontSize: 11, lineHeight: 16, marginTop: 6 },
 
   textArea: {
     height: 130,

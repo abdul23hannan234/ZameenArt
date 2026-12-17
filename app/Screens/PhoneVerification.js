@@ -1,7 +1,8 @@
 // phoneverification.js
 
 import React, { useState, useRef } from 'react';
-import { View, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { supabase } from '../../Supabase';
 import { Ionicons } from '@expo/vector-icons';
@@ -128,7 +129,7 @@ const PhoneVerification = ({ navigation }) => {
                   style={styles.inputIcon}
                 />
 
-                <TextInput
+                <LocalizedTextInput
                   style={styles.input}
                   placeholder="Enter your full name"
                   placeholderTextColor="#777777"
@@ -162,7 +163,7 @@ const PhoneVerification = ({ navigation }) => {
                   style={styles.inputIcon}
                 />
 
-                <TextInput
+                <LocalizedTextInput
                   style={styles.input}
                   placeholder="Enter your surname"
                   placeholderTextColor="#777777"
@@ -196,7 +197,7 @@ const PhoneVerification = ({ navigation }) => {
                   style={styles.inputIcon}
                 />
 
-                <TextInput
+                <LocalizedTextInput
                   style={styles.input}
                   placeholder="Enter your phone number"
                   placeholderTextColor="#777777"

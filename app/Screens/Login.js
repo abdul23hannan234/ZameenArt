@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, TextInput, TouchableOpacity, ImageBackground, StyleSheet, Dimensions, Alert, ActivityIndicator } from 'react-native';
+import { View, TouchableOpacity, ImageBackground, StyleSheet, Dimensions, ActivityIndicator } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { supabase } from '../../Supabase';
 import { useDispatch } from 'react-redux';
@@ -54,18 +56,44 @@ const Login = ({ navigation }) => {
         .from('users')
         .select('role')
         .eq('id', data.user.id)
-        .single();
+        .maybeSingle();
 
-      if (profileError || !profile) {
-        console.log('[Login] profile fetch error:', profileError);
+      const metadata = data.user.user_metadata || {};
+      let savedProfile = null;
+      if (profileError || !profile?.role) {
+        const { data: fallbackProfile, error: fallbackError } = await supabase
+          .from('profiles')
+          .select('role, full_name, surname, phone')
+          .eq('id', data.user.id)
+          .maybeSingle();
+        if (fallbackError) console.warn('[Login] fallback profile fetch error:', fallbackError.message);
+        savedProfile = fallbackProfile;
+      }
+
+      const role = String(profile?.role || savedProfile?.role || metadata.role || '').trim().toLowerCase();
+      if (!['client', 'architect'].includes(role)) {
+        console.log('[Login] no valid role in users, profiles, or auth metadata:', profileError);
         showError(
           'Profile not found',
-          'Login hua lekin aapki profile record nahi mili. Support se rabta karein.'
+          'Login ho gaya, lekin account type identify nahi ho saka. Apne account details verify karein.'
         );
         return;
       }
 
-      const role = profile.role;
+      // A missing legacy users row should not block login when the user's role
+      // is safely available from their own profile or Auth metadata. Repair it
+      // opportunistically so older screens that read public.users can recover.
+      if (!profile?.role) {
+        const { error: repairError } = await supabase.from('users').upsert({
+          id: data.user.id,
+          full_name: savedProfile?.full_name || metadata.full_name || '',
+          surname: savedProfile?.surname || metadata.surname || '',
+          phone: savedProfile?.phone || metadata.phone || '',
+          email: data.user.email || '',
+          role,
+        }, { onConflict: 'id' });
+        if (repairError) console.warn('[Login] could not repair legacy users row:', repairError.message);
+      }
 
       dispatch(setUser(data.user));
       dispatch(setRole(role));
@@ -99,7 +127,7 @@ const Login = ({ navigation }) => {
               </View>
             ) : null}
 
-            <TextInput
+            <LocalizedTextInput
               style={styles.input}
               placeholder="Enter your Email"
               placeholderTextColor="#555"
@@ -109,7 +137,7 @@ const Login = ({ navigation }) => {
               value={email}
               onChangeText={setEmail}/>
 
-            <TextInput
+            <LocalizedTextInput
               style={styles.input}
               placeholder="Enter your Password"
               placeholderTextColor="#555"

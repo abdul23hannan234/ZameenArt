@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { View, StyleSheet, FlatList, TouchableOpacity, Modal, Alert, SafeAreaView, ActivityIndicator, ScrollView } from 'react-native';
+import { View, StyleSheet, FlatList, TouchableOpacity, Modal, SafeAreaView, ActivityIndicator, ScrollView } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
 import Text from './ThemedText';
 import { useTheme } from "../Theme/ThemeProvider";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from '@/Supabase';
 import { playAlertSound } from "../utils/playAlertSound";
 import getNotificationCopy from "../utils/notificationCopy";
+import { translateText } from "../i18n/translations";
 
 // =========================================================
 // HELPERS: map a row of public.notifications to what the UI shows
@@ -69,7 +71,7 @@ const withUnit = (value, singular, plural) => {
   return v;
 };
 
-const mapRow = (row) => {
+const mapRow = (row, language = "English") => {
   const created = row.created_at ? new Date(row.created_at) : null;
   const data = row.data || {};
   const notificationCopy = getNotificationCopy(row);
@@ -83,9 +85,9 @@ const mapRow = (row) => {
       ) ||
       !!(data.request_id || data.project_request_id),
     data,
-    title: notificationCopy.title,
-    message: notificationCopy.body,
-    detail: notificationCopy.body || data.detail || "",
+    title: translateText(language, notificationCopy.title),
+    message: translateText(language, notificationCopy.body),
+    detail: translateText(language, notificationCopy.body || data.detail || ""),
     from: data.from || "ZameenArt",
     project: data.project || data.project_type || "-",
     budget:
@@ -133,12 +135,15 @@ const STATUS_TEXT = {
 };
 
 const Notifications = ({ navigation }) => {
-  const { theme, darkMode } = useTheme();
+  const { theme, darkMode, language } = useTheme();
+  const isRTL = language === "Urdu";
 
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState(null);
+  const [selectedNotificationIds, setSelectedNotificationIds] = useState([]);
+  const [deletingSelected, setDeletingSelected] = useState(false);
 
   // status of the project_requests row behind an opened request notification
   const [requestStatus, setRequestStatus] = useState(null);
@@ -180,14 +185,14 @@ const Notifications = ({ navigation }) => {
         return;
       }
 
-      setNotifications((data || []).map(mapRow));
+      setNotifications((data || []).map((row) => mapRow(row, language)));
     } catch (err) {
       console.log('Notifications load error:', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     fetchNotifications();
@@ -216,7 +221,7 @@ const Notifications = ({ navigation }) => {
             filter: `user_id=eq.${user.id}`,
           },
           (payload) => {
-            const newItem = mapRow(payload.new);
+            const newItem = mapRow(payload.new, language);
 
             setNotifications((prev) =>
               prev.some((n) => n.id === newItem.id) ? prev : [newItem, ...prev]
@@ -236,7 +241,7 @@ const Notifications = ({ navigation }) => {
         supabase.removeChannel(channel);
       }
     };
-  }, []);
+  }, [language]);
 
   const closeNotification = () => {
     setSelectedNotification(null);
@@ -341,10 +346,14 @@ const Notifications = ({ navigation }) => {
 
   // Delete notification
   const deleteNotification = async (id) => {
+    const userId = userIdRef.current;
+    if (!userId) return;
+
     const { error } = await supabase
       .from('notifications')
       .delete()
-      .eq('id', id);
+      .eq('id', id)
+      .eq('user_id', userId);
 
     if (error) {
       console.log('Delete notification error:', error.message);
@@ -357,6 +366,46 @@ const Notifications = ({ navigation }) => {
     );
 
     closeNotification();
+  };
+
+  const toggleNotificationSelection = (id) => {
+    setSelectedNotificationIds((current) =>
+      current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
+    );
+  };
+
+  const deleteSelectedNotifications = async () => {
+    const userId = userIdRef.current;
+    const ids = selectedNotificationIds;
+    if (!userId || ids.length === 0 || deletingSelected) return;
+
+    setDeletingSelected(true);
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('user_id', userId)
+      .in('id', ids);
+
+    setDeletingSelected(false);
+    if (error) {
+      console.log('Delete selected notifications error:', error.message);
+      Alert.alert('Unable to delete notifications', error.message);
+      return;
+    }
+
+    setNotifications((prev) => prev.filter((item) => !ids.includes(item.id)));
+    setSelectedNotificationIds([]);
+  };
+
+  const confirmDeleteSelected = () => {
+    Alert.alert(
+      'Delete selected notifications?',
+      `Delete ${selectedNotificationIds.length} selected notification${selectedNotificationIds.length === 1 ? '' : 's'}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: deleteSelectedNotifications },
+      ],
+    );
   };
 
   // Mark all as read
@@ -461,14 +510,18 @@ const Notifications = ({ navigation }) => {
     : "";
 
   const renderNotification = ({ item }) => {
+    const isSelected = selectedNotificationIds.includes(item.id);
     return (
-      <TouchableOpacity
-        style={[styles.notificationCard, darkMode && { backgroundColor: item.unread ? theme.cardMuted : theme.card, borderColor: theme.border }]}
-        activeOpacity={0.75}
-        onPress={() => openNotification(item)}
-      >
+      <View style={[styles.notificationCard, isRTL && styles.rowRTL, darkMode && { backgroundColor: item.unread ? theme.cardMuted : theme.card, borderColor: theme.border }, isSelected && styles.selectedNotificationCard]}>
+        <TouchableOpacity
+          style={[styles.notificationMain, isRTL && styles.rowRTL]}
+          activeOpacity={0.75}
+          delayLongPress={500}
+          onLongPress={() => toggleNotificationSelection(item.id)}
+          onPress={() => selectedNotificationIds.length > 0 ? toggleNotificationSelection(item.id) : openNotification(item)}
+        >
         {/* Icon */}
-        <View style={[styles.iconContainer, darkMode && { backgroundColor: theme.cardMuted }]}>
+        <View style={[styles.iconContainer, isRTL && styles.iconContainerRTL, darkMode && { backgroundColor: theme.cardMuted }]}>
           <Ionicons
             name={item.icon}
             size={24}
@@ -477,7 +530,7 @@ const Notifications = ({ navigation }) => {
         </View>
 
         {/* Content */}
-        <View style={styles.notificationContent}>
+        <View style={[styles.notificationContent, isRTL && styles.notificationContentRTL]}>
           <View style={styles.titleRow}>
             <Text style={styles.notificationTitle}>
               {item.title}
@@ -493,7 +546,7 @@ const Notifications = ({ navigation }) => {
             {item.message}
           </Text>
 
-          <View style={styles.bottomRow}>
+          <View style={[styles.bottomRow, isRTL && styles.rowRTL]}>
             <Text style={styles.fromText}>
               From: {item.from}
             </Text>
@@ -505,30 +558,46 @@ const Notifications = ({ navigation }) => {
         </View>
 
         <Ionicons
-          name="chevron-forward"
+          name={isSelected ? "checkmark-circle" : isRTL ? "chevron-back" : "chevron-forward"}
           size={20}
-          color="#999"
+          color={isSelected ? "#6D4D35" : "#999"}
         />
-      </TouchableOpacity>
+        </TouchableOpacity>
+        {selectedNotificationIds.length === 0 && <TouchableOpacity
+          style={[styles.singleDeleteButton, isRTL && styles.singleDeleteButtonRTL]}
+          accessibilityRole="button"
+          accessibilityLabel="Delete notification"
+          onPress={() => Alert.alert(
+            'Delete notification?',
+            'This notification will be removed from your list.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Delete', style: 'destructive', onPress: () => deleteNotification(item.id) },
+            ],
+          )}
+        >
+          <Ionicons name="trash-outline" size={19} color="#A34B43" />
+        </TouchableOpacity>}
+      </View>
     );
   };
 
   return (
     <SafeAreaView style={[styles.container, darkMode && { backgroundColor: theme.background }]}>
       {/* Header */}
-      <View style={[styles.header, darkMode && { backgroundColor: theme.background }]}>
+      <View style={[styles.header, isRTL && styles.rowRTL, darkMode && { backgroundColor: theme.background }]}>
         <TouchableOpacity
           style={[styles.backButton, darkMode && { backgroundColor: theme.card }]}
           onPress={() => navigation?.goBack()}
         >
           <Ionicons
-            name="arrow-back"
+            name={isRTL ? "arrow-forward" : "arrow-back"}
             size={24}
             color="#6D4D35"
           />
         </TouchableOpacity>
 
-        <View style={styles.headerTitleContainer}>
+        <View style={[styles.headerTitleContainer, isRTL && styles.headerTitleContainerRTL]}>
           <Text style={styles.headerTitle}>
             Notifications
           </Text>
@@ -559,14 +628,26 @@ const Notifications = ({ navigation }) => {
 
       {/* Action Row */}
       {!loading && notifications.length > 0 && (
-        <View style={styles.actionRow}>
-          <Text style={styles.notificationCount}>
-            {notifications.length} Notifications
-          </Text>
-
-          <TouchableOpacity onPress={clearAll}>
-            <Text style={styles.clearText}>Clear All</Text>
-          </TouchableOpacity>
+        <View style={[styles.actionRow, isRTL && styles.rowRTL]}>
+          {selectedNotificationIds.length > 0 ? (
+            <>
+              <TouchableOpacity onPress={() => setSelectedNotificationIds([])}>
+                <Text style={styles.clearText}>Cancel</Text>
+              </TouchableOpacity>
+              <Text style={styles.notificationCount}>{selectedNotificationIds.length} selected</Text>
+              <TouchableOpacity onPress={confirmDeleteSelected} disabled={deletingSelected} style={[styles.selectedDeleteAction, isRTL && styles.rowRTL]}>
+                {deletingSelected ? <ActivityIndicator size="small" color="#A34B43" /> : <Ionicons name="trash-outline" size={18} color="#A34B43" />}
+                <Text style={styles.selectedDeleteText}>Delete</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={styles.notificationCount}>{notifications.length} Notifications</Text>
+              <TouchableOpacity onPress={clearAll}>
+                <Text style={styles.clearText}>Clear All</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
       )}
 
@@ -915,6 +996,28 @@ const Notifications = ({ navigation }) => {
 export default Notifications;
 
 const styles = StyleSheet.create({
+  rowRTL: {
+    flexDirection: "row-reverse",
+  },
+
+  headerTitleContainerRTL: {
+    flexDirection: "row-reverse",
+  },
+
+  iconContainerRTL: {
+    marginRight: 0,
+    marginLeft: 11,
+  },
+
+  notificationContentRTL: {
+    alignItems: "flex-end",
+  },
+
+  singleDeleteButtonRTL: {
+    marginLeft: 0,
+    marginRight: 8,
+  },
+
   container: {
     flex: 1,
     backgroundColor: "#F8F5F2",
@@ -1011,6 +1114,40 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderWidth: 1,
     borderColor: "#eee",
+  },
+
+  selectedNotificationCard: {
+    borderColor: "#6D4D35",
+    borderWidth: 2,
+    backgroundColor: "#F3EDE8",
+  },
+
+  selectedDeleteAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+
+  selectedDeleteText: {
+    color: "#A34B43",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  notificationMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+
+  singleDeleteButton: {
+    width: 38,
+    height: 40,
+    marginLeft: 8,
+    borderRadius: 12,
+    backgroundColor: "#FBEFED",
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   unreadCard: {

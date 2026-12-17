@@ -6,7 +6,8 @@ import { supabase } from '../../Supabase';
 // Android Expo Go does not include the native module required for remote push
 // notifications. Keep expo-notifications lazy so the rest of the app can run.
 const isAndroidExpoGo = () =>
-  Platform.OS === 'android' && Constants.executionEnvironment === 'storeClient';
+  Platform.OS === 'android' &&
+  (Constants.executionEnvironment === 'storeClient' || Constants.appOwnership === 'expo');
 
 const getProjectId = () =>
   process.env.EXPO_PUBLIC_EAS_PROJECT_ID ||

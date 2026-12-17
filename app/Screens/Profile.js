@@ -1,6 +1,8 @@
 
-import React, { useEffect, useState } from "react";
-import { View, StyleSheet, TouchableOpacity, Image, Alert, ScrollView, Modal, TextInput, FlatList } from 'react-native';
+import React, { useCallback, useEffect, useState } from "react";
+import { View, StyleSheet, TouchableOpacity, Image, ScrollView, Modal, FlatList, ActivityIndicator } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 
 import * as ImagePicker from "expo-image-picker";
@@ -9,6 +11,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { supabase } from '../../Supabase';
 import { clearSession } from '../../redux/Slices/HomeDataSlice';
 import { useTheme } from "../Theme/ThemeProvider";
+import { readPickedImageBytes } from '../utils/readLocalFileBytes';
 
 const Profile = ({ navigation }) => {
   const { theme, darkMode } = useTheme();
@@ -80,52 +83,106 @@ const Profile = ({ navigation }) => {
 
   // ================= PAYMENT DATA =================
 
-  const [payments] = useState([
-    {
-      id: "1",
-      transactionId: "TXN-2026-00125",
-      date: "28 August 2026",
-      time: "02:35 PM",
-      receiver: "Ar. Sarah Khan",
-      receiverAccount: "PK98ARCH458921",
-      amount: "2,000",
-      purpose: "Architect Request Fee",
-      status: "Successful",
-    },
-    {
-      id: "2",
-      transactionId: "TXN-2026-00112",
-      date: "20 August 2026",
-      time: "11:20 AM",
-      receiver: "Ar. Hamza Ali",
-      receiverAccount: "PK45ARCH782341",
-      amount: "3,500",
-      purpose: "Design Approval Fee",
-      status: "Successful",
-    },
-    {
-      id: "3",
-      transactionId: "TXN-2026-00098",
-      date: "12 August 2026",
-      time: "04:15 PM",
-      receiver: "Ar. Maria Ahmed",
-      receiverAccount: "PK72ARCH349821",
-      amount: "5,000",
-      purpose: "3D Design Service",
-      status: "Successful",
-    },
-    {
-      id: "4",
-      transactionId: "TXN-2026-00081",
-      date: "05 August 2026",
-      time: "01:10 PM",
-      receiver: "Ar. Usman Tariq",
-      receiverAccount: "PK61ARCH983245",
-      amount: "2,500",
-      purpose: "Project Consultation",
-      status: "Successful",
-    },
-  ]);
+  const [payments, setPayments] = useState([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [paymentsError, setPaymentsError] = useState('');
+
+  const loadPayments = useCallback(async () => {
+    setPaymentsLoading(true);
+    setPaymentsError('');
+    try {
+      const user = authUser?.id ? authUser : (await supabase.auth.getUser()).data?.user;
+      if (!user?.id) {
+        setPayments([]);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('payment_receipts')
+        .select('id, project_request_id, architect_id, project_type, payment_method, account_title, amount_due, amount_paid, receipt_path, verification_status, created_at')
+        .eq('client_id', user.id)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+
+      const requestIds = [...new Set((data || []).map((item) => item.project_request_id).filter(Boolean))];
+      const [requestResult, refundResult] = await Promise.all([
+        requestIds.length
+          ? supabase.from('project_requests').select('id, payment_status, project_type').in('id', requestIds)
+          : Promise.resolve({ data: [], error: null }),
+        supabase.from('payment_refunds').select('id, project_request_id, amount, receipt_path, refunded_at').eq('client_id', user.id),
+      ]);
+      if (requestResult.error) throw requestResult.error;
+      if (refundResult.error) throw refundResult.error;
+      const requestsById = new Map((requestResult.data || []).map((row) => [String(row.id), row]));
+      const refundsByRequest = new Map((refundResult.data || []).map((row) => [String(row.project_request_id), row]));
+
+      const records = await Promise.all((data || []).map(async (item) => {
+        const { data: imageData } = await supabase.storage.from('payment-receipts').createSignedUrl(item.receipt_path, 3600);
+        const refund = refundsByRequest.get(String(item.project_request_id));
+        let refundUrl = null;
+        if (refund?.receipt_path) {
+          const { data: refundImage } = await supabase.storage.from('settlement-receipts').createSignedUrl(refund.receipt_path, 3600);
+          refundUrl = refundImage?.signedUrl || null;
+        }
+        const request = requestsById.get(String(item.project_request_id));
+        const status = refund
+          ? 'Refunded'
+          : request?.payment_status === 'refund_pending'
+            ? 'Refund pending'
+            : request?.payment_status === 'approved' || item.verification_status === 'approved'
+              ? 'Payment approved'
+              : item.verification_status === 'rejected'
+                ? 'Receipt rejected'
+                : 'Waiting for admin review';
+        const createdAt = new Date(item.created_at);
+        return {
+          id: item.id,
+          transactionId: item.id,
+          date: Number.isNaN(createdAt.getTime()) ? 'Date unavailable' : createdAt.toLocaleDateString(),
+          time: Number.isNaN(createdAt.getTime()) ? '' : createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          receiver: 'Admin',
+          receiverAccount: item.account_title || item.payment_method || 'Admin account',
+          amount: Number(item.amount_paid || 0).toLocaleString(),
+          amountDue: Number(item.amount_due ?? item.amount_paid ?? 0).toLocaleString(),
+          refundAmount: Number(refund?.amount || 0),
+          purpose: request?.project_type || 'Project service payment',
+          status,
+          receiptUrl: imageData?.signedUrl || null,
+          refundUrl,
+        };
+      }));
+      setPayments(records);
+    } catch (error) {
+      setPaymentsError(error?.message || 'Payment history could not be loaded.');
+    } finally {
+      setPaymentsLoading(false);
+    }
+  }, [authUser?.id]);
+
+  useEffect(() => {
+    loadPayments();
+    const channel = supabase.channel(`payment-history-${authUser?.id || 'client'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_receipts', filter: `client_id=eq.${authUser?.id || ''}` }, loadPayments)
+      .subscribe();
+    const refundChannel = supabase.channel(`payment-refunds-${authUser?.id || 'client'}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_refunds', filter: `client_id=eq.${authUser?.id || ''}` }, loadPayments)
+      .subscribe();
+    const requestChannel = supabase.channel(`payment-request-status-${authUser?.id || 'client'}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'project_requests', filter: `client_id=eq.${authUser?.id || ''}` }, loadPayments)
+      .subscribe();
+    const unsubscribe = navigation?.addListener?.('focus', loadPayments);
+    return () => {
+      supabase.removeChannel(channel);
+      supabase.removeChannel(refundChannel);
+      supabase.removeChannel(requestChannel);
+      unsubscribe?.();
+    };
+  }, [authUser?.id, loadPayments, navigation]);
+
+  const totalPayments = payments.reduce((total, payment) => {
+    const verified = ['Payment approved', 'Refund pending', 'Refunded'].includes(payment.status);
+    if (!verified) return total;
+    return total + Math.max(0, (Number(String(payment.amount).replace(/,/g, '')) || 0) - payment.refundAmount);
+  }, 0);
 
   // ================= CHANGE PROFILE IMAGE =================
 
@@ -146,6 +203,7 @@ const Profile = ({ navigation }) => {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.8,
+      base64: true,
     });
 
     if (!result.canceled) {
@@ -155,9 +213,9 @@ const Profile = ({ navigation }) => {
 
         const asset = result.assets[0];
         const extension = asset.uri.split('?')[0].split('.').pop()?.toLowerCase();
-        const imageType = extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg';
+        const imageType = asset.mimeType || (extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg');
         const safeExtension = imageType === 'image/png' ? 'png' : imageType === 'image/webp' ? 'webp' : 'jpg';
-        const imageBody = await (await fetch(asset.uri)).arrayBuffer();
+        const imageBody = await readPickedImageBytes(asset);
         const imagePath = `${userId}/client-avatar-${Date.now()}.${safeExtension}`;
         const { error: uploadError } = await supabase.storage
           .from('public-profile')
@@ -305,7 +363,11 @@ const Profile = ({ navigation }) => {
         </Text>
 
         <Text style={styles.successText}>
-          Successful
+          {item.status}
+        </Text>
+
+        <Text style={styles.paymentPurpose}>
+          Due: PKR {item.amountDue}
         </Text>
       </View>
 
@@ -600,7 +662,7 @@ const Profile = ({ navigation }) => {
                 </Text>
 
                 <Text style={styles.modalSmallText}>
-                  {payments.length} payments made
+                  {payments.length} payment records
                 </Text>
 
               </View>
@@ -627,7 +689,7 @@ const Profile = ({ navigation }) => {
                 </Text>
 
                 <Text style={styles.totalCount}>
-                  {payments.length}
+                  PKR {totalPayments.toLocaleString()}
                 </Text>
               </View>
 
@@ -641,6 +703,11 @@ const Profile = ({ navigation }) => {
 
             {/* PAYMENT LIST */}
 
+            {paymentsLoading ? <ActivityIndicator style={{ margin: 28 }} color="#6D4D35" /> : null}
+            {!!paymentsError && <Text style={{ textAlign: 'center', color: '#B42318', padding: 16 }}>{paymentsError}</Text>}
+            {!paymentsLoading && !paymentsError && payments.length === 0 ? (
+              <Text style={{ textAlign: 'center', color: darkMode ? theme.textSecondary : '#777', padding: 24 }}>No payment records yet.</Text>
+            ) : null}
             <FlatList
               data={payments}
               keyExtractor={(item) => item.id}
@@ -700,7 +767,7 @@ const Profile = ({ navigation }) => {
               </Text>
 
               <Text style={styles.detailStatus}>
-                Payment Successful
+                {selectedPayment.status}
               </Text>
 
               {/* AMOUNT */}
@@ -744,6 +811,16 @@ const Profile = ({ navigation }) => {
                 </View>
 
                 <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Amount Due</Text>
+                  <Text style={styles.detailValue}>PKR {selectedPayment.amountDue}</Text>
+                </View>
+
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Amount Submitted</Text>
+                  <Text style={styles.detailValue}>PKR {selectedPayment.amount}</Text>
+                </View>
+
+                <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>
                     Receiver Account
                   </Text>
@@ -764,16 +841,21 @@ const Profile = ({ navigation }) => {
                 </View>
 
                 <View style={styles.detailRow}>
-                  <Text style={styles.detailLabel}>
-                    Transaction ID
-                  </Text>
-
-                  <Text style={styles.detailValue}>
-                    {selectedPayment.transactionId}
-                  </Text>
+                  <Text style={styles.detailLabel}>Receipt ID</Text>
+                  <Text style={styles.detailValue}>{selectedPayment.transactionId}</Text>
                 </View>
 
               </View>
+
+              {selectedPayment.receiptUrl ? (
+                <Image source={{ uri: selectedPayment.receiptUrl }} style={{ width: '100%', height: 150, resizeMode: 'contain', marginTop: 12 }} />
+              ) : null}
+              {selectedPayment.refundUrl ? (
+                <>
+                  <Text style={[styles.detailStatus, { marginTop: 12 }]}>Admin refund receipt</Text>
+                  <Image source={{ uri: selectedPayment.refundUrl }} style={{ width: '100%', height: 150, resizeMode: 'contain', marginTop: 8 }} />
+                </>
+              ) : null}
 
               <TouchableOpacity
                 style={styles.closeDetailButton}
@@ -892,7 +974,7 @@ const Profile = ({ navigation }) => {
               Name
             </Text>
 
-            <TextInput
+            <LocalizedTextInput
               style={[styles.modalInput, darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text }]}
               value={editName}
               onChangeText={setEditName}
@@ -906,7 +988,7 @@ const Profile = ({ navigation }) => {
               Email
             </Text>
 
-            <TextInput
+            <LocalizedTextInput
               style={[styles.modalInput, darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text }]}
               value={editEmail}
               onChangeText={setEditEmail}
@@ -922,7 +1004,7 @@ const Profile = ({ navigation }) => {
               Password
             </Text>
 
-            <TextInput
+            <LocalizedTextInput
               style={[styles.modalInput, darkMode && { backgroundColor: theme.cardMuted, borderColor: theme.border, color: theme.text }]}
               value={editPassword}
               onChangeText={setEditPassword}

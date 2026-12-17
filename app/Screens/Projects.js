@@ -3,13 +3,13 @@ import {
   View,
   StyleSheet,
   SafeAreaView,
-  TextInput,
   TouchableOpacity,
   ScrollView,
   Image,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { Ionicons } from "@expo/vector-icons";
 import { useSelector } from "react-redux";
@@ -138,6 +138,7 @@ export default function Projects({ navigation }) {
           .from('project_requests')
           .select('*')
           .eq('architect_id', userId)
+          .neq('payment_status', 'awaiting_admin_review')
           .in('status', ['accepted', 'completed']),
 
         // progress shared with the client project-tracking screen
@@ -175,7 +176,7 @@ export default function Projects({ navigation }) {
           ? p.task_images
           : (legacyState.task_images || legacyState.taskImages || {});
         const photoUrl = savedPhotos
-          .map((photo) => typeof photo === 'string' ? photo : photo?.uri || photo?.image || photo?.image_url)
+          .map((photo) => typeof photo === 'string' ? photo : photo?.uri || photo?.image || photo?.image_url || photo?.url)
           .find(Boolean);
         const updateImageUrl = savedUpdates
           .map((update) => update?.image || update?.image_url)
@@ -208,7 +209,8 @@ export default function Projects({ navigation }) {
           .from('project_requests')
           .select('*')
           .in('id', pendingIds)
-          .eq('status', 'pending');
+          .eq('status', 'pending')
+          .eq('payment_status', 'approved');
 
         if (pendingError) throw pendingError;
 
@@ -367,7 +369,7 @@ export default function Projects({ navigation }) {
             name="search-outline"
             size={21}
             color={darkMode ? theme.subText : "#777"}/>
-          <TextInput
+          <LocalizedTextInput
             style={[styles.searchInput, darkMode && { color: theme.text }]}
             placeholder="Search projects..."
             placeholderTextColor={darkMode ? theme.subText : "#999"}

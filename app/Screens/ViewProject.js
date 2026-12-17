@@ -1,21 +1,23 @@
 import React, { useState, useEffect, useRef } from "react";
 import {
   View,
-  Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
   Image,
-  TextInput,
-  Alert,
   StatusBar,
   Platform,
   ActivityIndicator,
 } from "react-native";
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
+import Text from "./ThemedText";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useSelector } from "react-redux";
 import { supabase } from "@/Supabase";
+import { readPickedImageBytes } from '../utils/readLocalFileBytes';
+import ProjectComplaint from "../components/ProjectComplaint";
 
 const COLORS = {
   primary: "#6D4D35",
@@ -80,6 +82,15 @@ const persistProjectProgress = async (snapshot) => {
   const progressPercent = Math.min(100, Math.max(0, Number(snapshot.progressPercent ?? taskProgress) || 0));
 
   try {
+    const { data: existingProgress } = await supabase
+      .from("project_progress")
+      .select("state")
+      .eq("project_id", snapshot.projectKey)
+      .maybeSingle();
+    const existingState = existingProgress?.state && typeof existingProgress.state === "object"
+      ? existingProgress.state
+      : {};
+
     const { error } = await supabase.from("project_progress").upsert({
       project_key: snapshot.projectKey,
       state: {
@@ -93,6 +104,7 @@ const persistProjectProgress = async (snapshot) => {
         photos: snapshot.photos,
         notes: snapshot.notes,
         task_images: snapshot.taskImages,
+        ...(existingState.client_review ? { client_review: existingState.client_review } : {}),
       },
       project_id: snapshot.projectKey,
       client_id: snapshot.project.clientId,
@@ -112,6 +124,15 @@ const persistProjectProgress = async (snapshot) => {
     if (error) {
       console.warn("Could not save project progress:", error.message);
       return { error };
+    }
+    if (snapshot.projectDone) {
+      const { error: completionError } = await supabase.rpc("complete_architect_project", {
+        p_project_id: snapshot.projectKey,
+      });
+      if (completionError) {
+        console.warn("Could not save completed project status:", completionError.message);
+        return { error: completionError };
+      }
     }
     return { error: null };
   } catch (error) {
@@ -134,6 +155,30 @@ const readProgressValue = (saved, column, ...legacyKeys) => {
   }
   return undefined;
 };
+
+const getProgressImageUri = (value) => {
+  if (typeof value === 'string') return value;
+  return value?.uri || value?.image || value?.image_url || value?.url || null;
+};
+
+const normalizeProgressPhotos = (value) => (Array.isArray(value) ? value : [])
+  .map((photo, index) => {
+    const uri = getProgressImageUri(photo);
+    if (!uri) return null;
+    return {
+      ...(typeof photo === 'object' && photo ? photo : {}),
+      id: photo?.id ?? `saved-photo-${index}-${uri}`,
+      uri,
+      date: photo?.date || photo?.created_at || '',
+    };
+  })
+  .filter(Boolean);
+
+const normalizeTaskImageMap = (value) => Object.fromEntries(
+  Object.entries(value && typeof value === 'object' ? value : {})
+    .map(([taskId, image]) => [taskId, getProgressImageUri(image)])
+    .filter(([, uri]) => Boolean(uri))
+);
 
 export default function ViewProject({ navigation, route }) {
   const project = route?.params?.project || EMPTY_PROJECT;
@@ -223,12 +268,12 @@ export default function ViewProject({ navigation, route }) {
       setProgressDraft(String(resolvedProgress));
       setDraftTaskProgress({});
       const savedPhotos = readProgressValue(saved, "photos", "photos");
-      setPhotos(Array.isArray(savedPhotos) ? savedPhotos : []);
+      setPhotos(normalizeProgressPhotos(savedPhotos));
       setStartedAt(readProgressValue(saved, "started_at", "started_at", "startedAt") || null);
       setLastUpdated(readProgressValue(saved, "last_updated_at", "last_updated_at", "lastUpdated") || null);
       setProjectDone(readProgressValue(saved, "status", "status") === "completed" || saved.state?.projectDone === true || saved.state?.projectDone === "true" || project.status === "Completed" || allTasksDone);
       setNotes(readProgressValue(saved, "notes", "notes") || {});
-      setTaskImages(readProgressValue(saved, "task_images", "task_images", "taskImages") || {});
+      setTaskImages(normalizeTaskImageMap(readProgressValue(saved, "task_images", "task_images", "taskImages")));
       const savedUpdates = readProgressValue(saved, "updates", "updates");
       setUpdates(Array.isArray(savedUpdates) ? savedUpdates : []);
       setLoadedProjectKey(projectKey);
@@ -274,8 +319,7 @@ export default function ViewProject({ navigation, route }) {
   const overallProgress = progressPercent;
 
   const showMessage = (title, message) => {
-    if (Platform.OS === "web" && typeof window !== "undefined") window.alert(`${title}\n\n${message}`);
-    else Alert.alert(title, message);
+    Alert.alert(title, message);
   };
 
   const saveOverallProgress = () => {
@@ -310,11 +354,22 @@ export default function ViewProject({ navigation, route }) {
     updateLastModified();
   };
 
-  const uploadProgressImage = async (uri, fileName) => {
-    const response = await fetch(uri);
-    const data = await response.arrayBuffer();
-    const extension = fileName?.split(".").pop()?.toLowerCase() || "jpg";
-    const contentType = extension === "png" ? "image/png" : "image/jpeg";
+  const uploadProgressImage = async (asset) => {
+    const { fileName, mimeType } = asset;
+    const data = await readPickedImageBytes(asset);
+    const sourceType = (mimeType || '').toLowerCase();
+    const name = (fileName || '').toLowerCase();
+    const extension = sourceType.includes('png') || name.endsWith('.png')
+      ? 'png'
+      : sourceType.includes('webp') || name.endsWith('.webp')
+        ? 'webp'
+        : sourceType.includes('heic') || sourceType.includes('heif') || name.endsWith('.heic') || name.endsWith('.heif')
+          ? (sourceType.includes('heif') || name.endsWith('.heif') ? 'heif' : 'heic')
+          : 'jpg';
+    const contentType = extension === 'png' ? 'image/png'
+      : extension === 'webp' ? 'image/webp'
+        : extension === 'heif' ? 'image/heif'
+          : extension === 'heic' ? 'image/heic' : 'image/jpeg';
     const path = `${projectKey}/${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`;
     const { error } = await supabase.storage
       .from("project-progress")
@@ -334,6 +389,13 @@ export default function ViewProject({ navigation, route }) {
       setStartedAt(getCurrentDateTime());
       addProjectUpdate("Project started", "The architect started work on this project.");
       updateLastModified();
+      supabase.from("project_requests")
+        .update({ work_status: "in_progress", work_started_at: new Date().toISOString() })
+        .eq("id", projectKey)
+        .eq("architect_id", architectId)
+        .then(({ error }) => {
+          if (error) console.warn("Could not mark project work as started:", error.message);
+        });
     };
 
     if (Platform.OS === "web") {
@@ -386,14 +448,6 @@ export default function ViewProject({ navigation, route }) {
         setProgressPercent(100);
         setProgressDraft("100");
         addProjectUpdate("Project completed", "All project milestones have been completed.");
-        supabase
-          .from("project_requests")
-          .update({ status: "completed" })
-          .eq("id", projectKey)
-          .eq("architect_id", architectId)
-          .then(({ error }) => {
-            if (error) console.warn("Could not mark project completed:", error.message);
-          });
       }
     } else if (task) {
       addProjectUpdate(`${task.title} progress updated`, `${progress}% complete`);
@@ -418,16 +472,18 @@ export default function ViewProject({ navigation, route }) {
         mediaTypes: ["images"],
         allowsEditing: true,
         quality: 0.8,
+        base64: true,
       });
 
       if (!result.canceled && result.assets?.length > 0) {
+        const asset = result.assets[0];
         const newPhoto = {
           id: `${Date.now()}-${Math.random()}`,
-        uri: result.assets[0].uri,
+          uri: asset.uri,
           date: getCurrentDateTime(),
         };
 
-        const publicUrl = await uploadProgressImage(result.assets[0].uri, result.assets[0].fileName);
+        const publicUrl = await uploadProgressImage(asset);
         newPhoto.uri = publicUrl;
 
         setPhotos((previousPhotos) => [
@@ -438,7 +494,8 @@ export default function ViewProject({ navigation, route }) {
         updateLastModified();
       }
     } catch (error) {
-      Alert.alert("Project photo upload failed", error?.message || "Unable to select or upload the project photo.");
+      console.warn("Project photo upload failed:", error);
+      showMessage("Project photo upload failed", error?.message || "Unable to select or upload the project photo.");
     }
   };
 
@@ -514,17 +571,19 @@ export default function ViewProject({ navigation, route }) {
         mediaTypes: ["images"],
         allowsEditing: true,
         quality: 0.8,
+        base64: true,
       });
 
       if (!result.canceled && result.assets?.[0]?.uri) {
-        const publicUrl = await uploadProgressImage(result.assets[0].uri, result.assets[0].fileName);
+        const publicUrl = await uploadProgressImage(result.assets[0]);
         setTaskImages((previous) => ({ ...previous, [taskId]: publicUrl }));
         const task = tasks.find((item) => item.id === taskId);
         addProjectUpdate(`${task?.title || "Task"} photo added`, "The architect shared a work photo.", publicUrl);
         updateLastModified();
       }
     } catch (error) {
-      Alert.alert("Task image upload failed", error?.message || "Unable to select or upload the task image.");
+      console.warn("Task image upload failed:", error);
+      showMessage("Task image upload failed", error?.message || "Unable to select or upload the task image.");
     }
   };
 
@@ -557,14 +616,6 @@ export default function ViewProject({ navigation, route }) {
       setProgressPercent(100);
       setProgressDraft("100");
       addProjectUpdate("Project completed", "The architect marked this project as complete.");
-      supabase
-        .from("project_requests")
-        .update({ status: "completed" })
-        .eq("id", projectKey)
-        .eq("architect_id", architectId)
-        .then(({ error }) => {
-          if (error) console.warn("Could not mark project completed:", error.message);
-        });
     };
 
     if (Platform.OS === "web") {
@@ -716,7 +767,7 @@ export default function ViewProject({ navigation, route }) {
               Task Notes / Work Update
             </Text>
 
-            <TextInput
+            <LocalizedTextInput
               style={styles.notesInput}
               placeholder="Describe completed work or remaining tasks..."
               placeholderTextColor="#999999"
@@ -871,7 +922,7 @@ export default function ViewProject({ navigation, route }) {
 
           {editingProjectName ? (
             <View style={styles.editNameRow}>
-              <TextInput
+              <LocalizedTextInput
                 style={styles.projectNameInput}
                 value={projectName}
                 onChangeText={setProjectName}
@@ -953,7 +1004,7 @@ export default function ViewProject({ navigation, route }) {
           <View style={styles.progressEditor}>
             <Text style={styles.progressEditorLabel}>Update overall progress</Text>
             <View style={styles.progressEditorControls}>
-              <TextInput
+              <LocalizedTextInput
                 style={styles.progressInput}
                 value={progressDraft}
                 onChangeText={(value) => setProgressDraft(value.replace(/[^0-9]/g, "").slice(0, 3))}
@@ -1019,6 +1070,13 @@ export default function ViewProject({ navigation, route }) {
             </View>
           </View>
         </View>
+
+        <ProjectComplaint
+          projectId={project.id || route?.params?.projectId}
+          currentUserId={architectId}
+          clientId={project.clientId}
+          architectId={project.architectId || architectId}
+        />
 
         <View style={styles.sectionHeader}>
           <View style={{ flex: 1 }}>

@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useAudioPlayer } from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
 import { Provider, useDispatch, useSelector } from 'react-redux';
 import { PersistGate } from 'redux-persist/integration/react';
 import { NavigationContainer } from '@react-navigation/native';
+import * as ExpoLinking from 'expo-linking';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { supabase } from './Supabase';
+import AIChat from './app/Screens/AIChat';
 import Projects from './app/Screens/Projects';
 import Request from './app/Screens/Request';
 import { clearSession, setRole, setUser } from './redux/Slices/HomeDataSlice';
@@ -36,18 +38,38 @@ import Password from './app/Screens/Password';
 import Started from './app/Screens/Started';
 import ViewProject from './app/Screens/ViewProject';
 import SplashScreen from './app/Screens/SplashScreen';
+import AboutScreen from './app/Screens/AboutScreen';
 import CNICVerification from './app/Screens/CNICVerification';
 import CompleteProfile from './app/Screens/CompleteProfile';
+import ServiceCharges from './app/Screens/ServiceCharges';
+import ArchitectPaymentAccounts from './app/Screens/ArchitectPaymentAccounts';
 import Notifications from './app/Screens/Notifications';
 import Earning from './app/Screens/Earning';
 import Freelancerprofile from './app/Screens/FreelancerProfile';
 import CNICimage from './app/Screens/CNICImage';
 import Portfolio from './app/Screens/Portfolio';
 import MyProfile from './app/Screens/MyProfile';
+import AdminAccounts from './app/Screens/AdminAccounts';
+import PaymentReceipt from './app/Screens/PaymentReceipt';
+import AdminFinance from './app/Screens/AdminFinance';
+import AdminAIChatImages from './app/Screens/AdminAIChatImages';
 import { configurePushNotifications, registerForPushNotificationsAsync } from './app/notifications/pushNotifications';
 import getNotificationCopy from './app/utils/notificationCopy';
+import Text from './app/Screens/ThemedText';
 
 configurePushNotifications();
+
+const appLinking = {
+  prefixes: [ExpoLinking.createURL('/'), 'practice://'],
+  config: {
+    screens: {
+      Simple: 'templates/simple/:templateId',
+      Modern: 'templates/modern/:templateId',
+      Luxeruy: 'templates/luxury/:templateId',
+      FreelancerProfile: 'architect/:architectId',
+    },
+  },
+};
 
 // ---- WEB FIX: html/body/#root ko poori visible height do ----
 if (Platform.OS === 'web' && typeof document !== 'undefined') {
@@ -75,8 +97,16 @@ function RootNavigator() {
       return;
     }
 
-    // Role seedha auth user_metadata se aa raha hai — koi profiles table nahi
-    const userRole = session.user.user_metadata?.role || '';
+    // Admin permissions must come only from trusted app_metadata, which users
+    // cannot edit themselves. User metadata is limited to the self-selected
+    // client/architect onboarding roles.
+    const appRole = session.user.app_metadata?.role;
+    const selectedRole = session.user.user_metadata?.role;
+    const userRole = appRole === 'admin'
+      ? 'admin'
+      : ['client', 'architect'].includes(selectedRole)
+        ? selectedRole
+        : '';
 
     dispatch(setUser(session.user));
     dispatch(setRole(userRole));
@@ -86,10 +116,14 @@ function RootNavigator() {
     let active = true;
 
     const bootstrap = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (active) {
-        syncSession(session);
-        setIsBootstrapping(false);
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (active) syncSession(session);
+      } catch (error) {
+        console.warn('Could not restore the saved session:', error.message);
+        if (active) syncSession(null);
+      } finally {
+        if (active) setIsBootstrapping(false);
       }
     };
 
@@ -129,11 +163,20 @@ function RootNavigator() {
   // Role ke hisaab se sahi stack dikhao — yahi asal switching mechanism hai
   if (!user?.id) return <AuthStack />;
   if (!role) return <AuthStack key="select-role" initialRouteName="SelectID" />;
+  if (role === 'admin') return <AdminStack key="admin-app" />;
   if (role === 'architect') return <ArchitectStack key="architect-app" />;
   return <UserStack key="client-app" />;
 }
 
 const Stack = createNativeStackNavigator();
+
+const AdminStack = () => (
+  <Stack.Navigator screenOptions={{ headerShown: false }}>
+    <Stack.Screen name="AdminFinance" component={AdminFinance} />
+    <Stack.Screen name="AdminAIChatImages" component={AdminAIChatImages} />
+    <Stack.Screen name="AdminNotifications" component={NOtification} />
+  </Stack.Navigator>
+);
 
 const ArchitectStack = () => {
   const { theme } = useTheme();
@@ -149,6 +192,8 @@ const ArchitectStack = () => {
       <Stack.Screen name="Setting" component={Setting} />
       <Stack.Screen name="MessageScreen" component={MessageScreen} />
       <Stack.Screen name="CompleteProfile" component={CompleteProfile} />
+      <Stack.Screen name="ServiceCharges" component={ServiceCharges} />
+      <Stack.Screen name="ArchitectPaymentAccounts" component={ArchitectPaymentAccounts} />
       <Stack.Screen name="Notifications" component={Notifications} />
       <Stack.Screen name="Earning" component={Earning} />
       <Stack.Screen name="Portfolio" component={Portfolio} />
@@ -166,9 +211,12 @@ const UserStack = () => {
       <Stack.Screen name="MainTab" component={MainTab} />
       <Stack.Screen name="AISearch" component={AISearch} />
       <Stack.Screen name="GeneratedDesign" component={GeneratedDesign} />
+      <Stack.Screen name="AIChat" component={AIChat} />
       <Stack.Screen name="Projects" component={Projects} />
       <Stack.Screen name="FreelancerProfile" component={Freelancerprofile} />
       <Stack.Screen name="Request" component={Request} />
+      <Stack.Screen name="AdminAccounts" component={AdminAccounts} />
+      <Stack.Screen name="PaymentReceipt" component={PaymentReceipt} />
       <Stack.Screen name="Profile" component={Profile} />
       <Stack.Screen name="Chat" component={Chat} />
       <Stack.Screen name="NOtification" component={NOtification} />
@@ -191,12 +239,16 @@ const AuthStack = ({ initialRouteName = 'SplashScreen' }) => {
       initialRouteName={initialRouteName}
       screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.background } }} >
       <Stack.Screen name="SplashScreen" component={SplashScreen} />
+      <Stack.Screen name="AboutScreen" component={AboutScreen} />
       <Stack.Screen name="Started" component={Started} />
       <Stack.Screen name="Login" component={Login} />
       <Stack.Screen name="Signup" component={Signup} />
       <Stack.Screen name="SelectID" component={SelectID} />
       <Stack.Screen name="Password" component={Password} />
       <Stack.Screen name="Verification" component={verification} />
+      <Stack.Screen name="Simple" component={Simple} />
+      <Stack.Screen name="Modern" component={Modern} />
+      <Stack.Screen name="Luxeruy" component={Luxeruy} />
     </Stack.Navigator>
   );
 };
@@ -226,7 +278,7 @@ function AppNavigation() {
   return (
     <View style={styles.appFrame}>
       <StatusBar barStyle={darkMode ? 'light-content' : 'dark-content'} backgroundColor={theme.background} />
-      <NavigationContainer theme={navigationTheme}>
+      <NavigationContainer theme={navigationTheme} linking={appLinking}>
         <RootNavigator />
       </NavigationContainer>
       <NotificationBanner />

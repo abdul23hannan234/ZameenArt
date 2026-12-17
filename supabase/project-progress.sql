@@ -59,17 +59,17 @@ alter table public.project_progress enable row level security;
 drop policy if exists "Project parties can read progress" on public.project_progress;
 create policy "Project parties can read progress"
   on public.project_progress for select to authenticated
-  using (auth.uid() = architect_id or auth.uid()::text = client_id);
+  using ((select auth.uid()) = architect_id or (select auth.uid())::text = client_id);
 
 drop policy if exists "Assigned architect can create progress" on public.project_progress;
 create policy "Assigned architect can create progress"
   on public.project_progress for insert to authenticated
   with check (
-    auth.uid() = architect_id
+    (select auth.uid()) = architect_id
     and exists (
       select 1 from public.project_requests as request
       where request.id = project_progress.project_id
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
         and request.client_id::text = project_progress.client_id
         and request.status in ('accepted', 'completed')
     )
@@ -78,13 +78,13 @@ create policy "Assigned architect can create progress"
 drop policy if exists "Assigned architect can update progress" on public.project_progress;
 create policy "Assigned architect can update progress"
   on public.project_progress for update to authenticated
-  using (auth.uid() = architect_id)
+  using ((select auth.uid()) = architect_id)
   with check (
-    auth.uid() = architect_id
+    (select auth.uid()) = architect_id
     and exists (
       select 1 from public.project_requests as request
       where request.id = project_progress.project_id
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
         and request.client_id::text = project_progress.client_id
         and request.status in ('accepted', 'completed')
     )
@@ -95,7 +95,7 @@ grant select, insert, update on public.project_progress to authenticated;
 create or replace function public.touch_project_progress_updated_at()
 returns trigger
 language plpgsql
-set search_path = public
+set search_path = ''
 as $$
 begin
   new.updated_at = now();
@@ -112,7 +112,7 @@ create or replace function public.create_project_progress_for_accepted_request()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if new.status in ('accepted', 'completed') and new.architect_id is not null then
@@ -163,7 +163,7 @@ create policy "Project parties can view progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and (request.client_id = auth.uid() or request.architect_id = auth.uid())
+        and (request.client_id = (select auth.uid()) or request.architect_id = (select auth.uid()))
     )
   );
 
@@ -175,7 +175,7 @@ create policy "Assigned architect can upload progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
     )
   );
 
@@ -187,7 +187,7 @@ create policy "Assigned architect can update progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
     )
   );
 
@@ -199,6 +199,6 @@ create policy "Assigned architect can delete progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
     )
   );

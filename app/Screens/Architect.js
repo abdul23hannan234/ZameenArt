@@ -5,10 +5,10 @@ import {
   FlatList,
   Image,
   TouchableOpacity,
-  TextInput,
   ActivityIndicator,
   RefreshControl,
 } from "react-native";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import { useFocusEffect } from "@react-navigation/native";
 import Text from "./ThemedText";
 
@@ -30,7 +30,7 @@ const SearchArchitect = ({ navigation }) => {
   const loadArchitects = useCallback(async () => {
     const { data, error: queryError } = await supabase
       .from("available_architects")
-      .select("*")
+      .select("id, display_name, city, profile_image_url, is_available")
       .order("display_name", { ascending: true });
 
     if (queryError) {
@@ -225,9 +225,10 @@ const SearchArchitect = ({ navigation }) => {
         darkMode && { backgroundColor: theme.background },
       ]}
     >
+      <Text style={[styles.heading, darkMode && { color: theme.text }]}>Architects</Text>
       {/* SEARCH BOX */}
       <View style={styles.searchBox}>
-        <TextInput
+        <LocalizedTextInput
           placeholder="Find Freelancer.."
           placeholderTextColor="#777"
           style={styles.input}
@@ -272,6 +273,15 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  heading: {
+    marginTop: 30,
+    fontSize: 30,
+    fontWeight: "700",
+    color: "#6D4D35",
+    marginHorizontal: 20,
+    marginBottom: 14,
   },
 
   searchBox: {

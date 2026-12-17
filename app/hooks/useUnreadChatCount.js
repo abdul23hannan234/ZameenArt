@@ -69,7 +69,10 @@ export function useUnreadChatCount() {
 
     refreshCount();
     const channel = supabase
-      .channel(`unread-chat-count-${userId}`)
+      // The hook can mount from either tab navigator, and React Strict Mode
+      // may remount it before the previous channel has finished removing.
+      // Unique topics prevent Supabase from reusing an already-subscribed channel.
+      .channel(`unread-chat-count-${userId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, scheduleRefresh)
       .subscribe((status, error) => {
         if (status === 'SUBSCRIBED') {

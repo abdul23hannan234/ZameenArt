@@ -1,20 +1,22 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Image,
   ScrollView,
   StyleSheet,
   Switch,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import Text from "./ThemedText";
 import { useTheme } from "../Theme/ThemeProvider";
 import { supabase } from "../../Supabase";
+import { readLocalFileBytes, readPickedImageBytes } from '../utils/readLocalFileBytes';
+import PakistanCityPicker from "../components/PakistanCityPicker";
 
 const EMPTY_PROFILE = {
   display_name: "",
@@ -28,10 +30,12 @@ const EMPTY_PROFILE = {
 };
 
 const MAX_PROJECT_IMAGES = 10;
+const PROJECT_BUILDING_TYPES = ["Residential house", "Commercial house", "Office building"];
+const PROJECT_DESIGN_STYLES = ["Simple", "Modern", "Luxury"];
 
 // Purana data (image_url) aur naya data (images[]) dono ko ek shape mein lao
 const normalizeProject = (item) => {
-  if (typeof item === "string") return { title: item, description: "", location: "", area_size: "", images: [] };
+  if (typeof item === "string") return { title: item, building_type: "", design_style: "", description: "", location: "", area_size: "", images: [] };
   const images = Array.isArray(item?.images) && item.images.length
     ? item.images
     : item?.image_url
@@ -39,6 +43,8 @@ const normalizeProject = (item) => {
       : [];
   return {
     title: item?.title || "",
+    building_type: item?.building_type || "",
+    design_style: item?.design_style || "",
     description: item?.description || "",
     location: item?.location || "",
     area_size: item?.area_size || item?.areaSize || "",
@@ -61,9 +67,15 @@ export default function MyProfile({ navigation }) {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [specializations, setSpecializations] = useState("");
+  const [serviceCharges, setServiceCharges] = useState({
+    architecture_fee: "",
+    interior_design_fee: "",
+    exterior_design_fee: "",
+  });
   const [tools, setTools] = useState("");
   const [portfolioItems, setPortfolioItems] = useState([]);
   const [imageUri, setImageUri] = useState("");
+  const [imageAsset, setImageAsset] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -77,9 +89,9 @@ export default function MyProfile({ navigation }) {
 
     const id = authData.user.id;
     const [publicResult, userResult, architectResult] = await Promise.all([
-      supabase.from("public_profile").select("display_name, headline, bio, city, specialization, experience_years, profile_image_url, is_visible, portfolio, tools").eq("id", id).maybeSingle(),
+      supabase.from("public_profile").select("display_name, headline, bio, city, specialization, experience_years, profile_image_url, is_visible, portfolio, tools, architecture_fee, interior_design_fee, exterior_design_fee").eq("id", id).maybeSingle(),
       supabase.from("users").select("full_name, surname, phone, role").eq("id", id).maybeSingle(),
-      supabase.from("architect_profile").select("experience, profile_image_url, profile_completed").eq("id", id).maybeSingle(),
+      supabase.from("architect_profile").select("experience, profile_image_url, profile_completed, architecture_fee, interior_design_fee, exterior_design_fee, commission_rate").eq("id", id).maybeSingle(),
     ]);
 
     // Ek optional/public table mein missing column ho to doosri saved details
@@ -123,6 +135,13 @@ export default function MyProfile({ navigation }) {
       ? publicData.portfolio.map(normalizeProject)
       : []);
     setImageUri(next.profile_image_url);
+    setImageAsset(null);
+    setServiceCharges({
+      architecture_fee: publicData.architecture_fee == null ? (architect.architecture_fee == null ? "" : String(architect.architecture_fee)) : String(publicData.architecture_fee),
+      interior_design_fee: publicData.interior_design_fee == null ? (architect.interior_design_fee == null ? "" : String(architect.interior_design_fee)) : String(publicData.interior_design_fee),
+      exterior_design_fee: publicData.exterior_design_fee == null ? (architect.exterior_design_fee == null ? "" : String(architect.exterior_design_fee)) : String(publicData.exterior_design_fee),
+      commission_rate: architect.commission_rate == null ? "" : String(architect.commission_rate),
+    });
     setLoading(false);
   }, []);
 
@@ -141,16 +160,21 @@ export default function MyProfile({ navigation }) {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.8,
+      base64: true,
     });
-    if (!result.canceled && result.assets?.[0]?.uri) setImageUri(result.assets[0].uri);
+    if (!result.canceled && result.assets?.[0]?.uri) {
+      setImageUri(result.assets[0].uri);
+      setImageAsset(result.assets[0]);
+    }
   };
 
   const uploadPhoto = async (userId) => {
     if (!imageUri || /^https?:\/\//i.test(imageUri)) {
       return imageUri || null;
     }
-    const response = await fetch(imageUri);
-    const body = await response.arrayBuffer();
+    const body = imageAsset?.uri === imageUri
+      ? await readPickedImageBytes(imageAsset)
+      : await readLocalFileBytes(imageUri);
     const path = `${userId}/profile-${Date.now()}.jpg`;
     const { error } = await supabase.storage.from("public-profile").upload(path, body, {
       upsert: true,
@@ -167,8 +191,7 @@ export default function MyProfile({ navigation }) {
     const ext = (uri.split("?")[0].split(".").pop() || "jpg").toLowerCase();
     const safeExt = ext === "png" || ext === "webp" ? ext : "jpg";
     const contentType = safeExt === "png" ? "image/png" : safeExt === "webp" ? "image/webp" : "image/jpeg";
-    const response = await fetch(uri);
-    const body = await response.arrayBuffer();
+    const body = await readLocalFileBytes(uri);
     const path = `${userId}/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
     const { error } = await supabase.storage.from("public-profile").upload(path, body, { contentType });
     if (error) throw error;
@@ -230,6 +253,12 @@ export default function MyProfile({ navigation }) {
       return;
     }
 
+    const pricingKeys = ["architecture_fee", "interior_design_fee", "exterior_design_fee"];
+    const hasAnyPricing = pricingKeys.some((key) => serviceCharges[key].trim() !== "");
+    if (hasAnyPricing && pricingKeys.some((key) => serviceCharges[key].trim() === "")) {
+      Alert.alert("Incomplete service charges", "Enter all three service fees, or leave all three blank.");
+      return;
+    }
     const unnamed = portfolioItems.find(
       (item) => !item.title?.trim() && (item.description?.trim() || item.images?.length)
     );
@@ -252,6 +281,8 @@ export default function MyProfile({ navigation }) {
         );
         projects.push({
           title: item.title.trim(),
+          building_type: item.building_type || "",
+          design_style: item.design_style || "",
           description: item.description?.trim() || "",
           location: item.location?.trim() || "",
           area_size: item.area_size?.trim() || "",
@@ -288,6 +319,11 @@ export default function MyProfile({ navigation }) {
           profile_image_url: photoUrl,
           is_visible: profile.is_visible,
           portfolio: projects,
+          ...(hasAnyPricing ? {
+            architecture_fee: Number(serviceCharges.architecture_fee),
+            interior_design_fee: Number(serviceCharges.interior_design_fee),
+            exterior_design_fee: Number(serviceCharges.exterior_design_fee),
+          } : {}),
           updated_at: new Date().toISOString(),
         }, { onConflict: "id" }),
         supabase.from("users").update({ full_name: nameParts[0] || null, surname: nameParts.slice(1).join(" ") || null, phone: phone.trim() }).eq("id", id),
@@ -295,6 +331,11 @@ export default function MyProfile({ navigation }) {
           experience: yearValue == null ? null : String(yearValue),
           profile_image_url: photoUrl,
           profile_completed: isComplete,
+          ...(hasAnyPricing ? {
+            architecture_fee: Number(serviceCharges.architecture_fee),
+            interior_design_fee: Number(serviceCharges.interior_design_fee),
+            exterior_design_fee: Number(serviceCharges.exterior_design_fee),
+          } : {}),
         }).eq("id", id),
       ]);
       const error = publicResult.error || userResult.error || architectResult.error;
@@ -303,6 +344,7 @@ export default function MyProfile({ navigation }) {
       setProfile((previous) => ({ ...previous, display_name: displayName, profile_image_url: photoUrl || "", specialization: specialties }));
       setStatus((previous) => ({ ...previous, profile_completed: isComplete }));
       setImageUri(photoUrl || "");
+      setImageAsset(null);
       setPortfolioItems(projects.map(normalizeProject));
 
       if (!isComplete) {
@@ -320,6 +362,7 @@ export default function MyProfile({ navigation }) {
   };
 
   const updateProfile = (field, value) => setProfile((previous) => ({ ...previous, [field]: value }));
+  const updateServiceCharge = (field, value) => setServiceCharges((previous) => ({ ...previous, [field]: value.replace(/[^0-9]/g, "") }));
   const fieldStyle = [styles.input, { backgroundColor: darkMode ? theme.cardMuted : "#F8F7F5", borderColor: theme.border, color: theme.text }];
 
   // Architect ko batao ke client ko wo kyun dikh raha hai ya nahi
@@ -415,7 +458,7 @@ export default function MyProfile({ navigation }) {
           <Field label="Display name" value={profile.display_name} onChangeText={(value) => updateProfile("display_name", value)} fieldStyle={fieldStyle} />
           <Field label="Professional headline" value={profile.headline} onChangeText={(value) => updateProfile("headline", value)} placeholder="e.g. Architect & Interior Designer" fieldStyle={fieldStyle} />
           <Field label="About" value={profile.bio} onChangeText={(value) => updateProfile("bio", value)} multiline fieldStyle={fieldStyle} />
-          <Field label="City" value={profile.city} onChangeText={(value) => updateProfile("city", value)} placeholder="Lahore, Pakistan" fieldStyle={fieldStyle} />
+          <CityField label="City" value={profile.city} onChangeText={(value) => updateProfile("city", value)} fieldStyle={fieldStyle} />
           <Field label="Specializations" value={specializations} onChangeText={setSpecializations} placeholder="Residential, Interior Design" hint="Separate specialties with commas" fieldStyle={fieldStyle} />
           <Field label="Tools" value={tools} onChangeText={setTools} placeholder="CAD, Revit, 3Ds Max, SketchUp" hint="Separate tools with commas" fieldStyle={fieldStyle} />
           <Field label="Years of experience" value={String(profile.experience_years ?? "")} onChangeText={(value) => updateProfile("experience_years", value.replace(/[^0-9]/g, ""))} keyboardType="number-pad" fieldStyle={fieldStyle} />
@@ -431,8 +474,26 @@ export default function MyProfile({ navigation }) {
 
         <View style={[styles.section, { backgroundColor: theme.card }]}>
           <View style={styles.sectionHeading}>
+            <View><Text style={styles.sectionTitle}>Service charges</Text><Text style={[styles.sectionHint, { color: theme.subText }]}>Your rates per marla</Text></View>
+            <Ionicons name="create-outline" size={20} color="#6D4D35" />
+          </View>
+          <PricingField label="Architecture fee (PKR / Marla)" value={serviceCharges.architecture_fee} onChangeText={(value) => updateServiceCharge("architecture_fee", value)} fieldStyle={fieldStyle} />
+          <PricingField label="Interior design fee (PKR / Marla)" value={serviceCharges.interior_design_fee} onChangeText={(value) => updateServiceCharge("interior_design_fee", value)} fieldStyle={fieldStyle} />
+          <PricingField label="Exterior design fee (PKR / Marla)" value={serviceCharges.exterior_design_fee} onChangeText={(value) => updateServiceCharge("exterior_design_fee", value)} fieldStyle={fieldStyle} />
+          <View style={[styles.commissionReadOnly, { backgroundColor: darkMode ? theme.cardMuted : "#F8F7F5", borderColor: theme.border }]}>
+            <View style={styles.commissionReadOnlyCopy}>
+              <Text style={styles.label}>Admin assigned commission</Text>
+              <Text style={[styles.hint, { color: theme.subText }]}>Only you can see this rate. Contact the admin if it needs to change.</Text>
+            </View>
+            <Text style={styles.commissionValue}>{serviceCharges.commission_rate ? `${serviceCharges.commission_rate}%` : "Pending"}</Text>
+          </View>
+          <Text style={[styles.hint, { color: theme.subText }]}>You can update service fees anytime. Commission is assigned by the admin and cannot be edited here.</Text>
+        </View>
+
+        <View style={[styles.section, { backgroundColor: theme.card }]}>
+          <View style={styles.sectionHeading}>
             <View><Text style={styles.sectionTitle}>Portfolio projects</Text><Text style={[styles.sectionHint, { color: theme.subText }]}>Shown on your public profile</Text></View>
-            <TouchableOpacity style={styles.addButton} onPress={() => setPortfolioItems((items) => [...items, { title: "", description: "", location: "", area_size: "", images: [] }])}>
+            <TouchableOpacity style={styles.addButton} onPress={() => setPortfolioItems((items) => [...items, { title: "", building_type: "", design_style: "", description: "", location: "", area_size: "", images: [] }])}>
               <Ionicons name="add" size={18} color="#FFFFFF" /><Text style={styles.addButtonText}>Add</Text>
             </TouchableOpacity>
           </View>
@@ -445,7 +506,43 @@ export default function MyProfile({ navigation }) {
                 </TouchableOpacity>
               </View>
               <Field label="Project name" value={item.title || ""} onChangeText={(value) => updateProject(index, { title: value })} fieldStyle={fieldStyle} />
-              <Field label="Project area / location" value={item.location || ""} onChangeText={(value) => updateProject(index, { location: value })} placeholder="e.g. DHA Phase 6, Lahore" fieldStyle={fieldStyle} />
+              <View style={styles.field}>
+                <Text style={styles.label}>Building type</Text>
+                <View style={styles.choiceRow}>
+                  {PROJECT_BUILDING_TYPES.map((type) => {
+                    const selected = item.building_type === type;
+                    return (
+                      <TouchableOpacity
+                        key={type}
+                        onPress={() => updateProject(index, { building_type: selected ? "" : type })}
+                        style={[styles.choiceChip, { borderColor: selected ? "#6D4D35" : theme.border, backgroundColor: selected ? "#6D4D35" : theme.card }]}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.choiceText, { color: selected ? "#FFFFFF" : theme.text }]}>{type}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+              <View style={styles.field}>
+                <Text style={styles.label}>Design style</Text>
+                <View style={styles.choiceRow}>
+                  {PROJECT_DESIGN_STYLES.map((style) => {
+                    const selected = item.design_style === style;
+                    return (
+                      <TouchableOpacity
+                        key={style}
+                        onPress={() => updateProject(index, { design_style: selected ? "" : style })}
+                        style={[styles.choiceChip, { borderColor: selected ? "#6D4D35" : theme.border, backgroundColor: selected ? "#6D4D35" : theme.card }]}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.choiceText, { color: selected ? "#FFFFFF" : theme.text }]}>{style}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+              <CityField label="Project city" value={item.location || ""} onChangeText={(value) => updateProject(index, { location: value })} fieldStyle={fieldStyle} />
               <Field label="Area size" value={item.area_size || ""} onChangeText={(value) => updateProject(index, { area_size: value })} placeholder="e.g. 10 Marla or 1,000 sq ft" fieldStyle={fieldStyle} />
               <Field label="Description" value={item.description || ""} onChangeText={(value) => updateProject(index, { description: value })} multiline fieldStyle={fieldStyle} />
 
@@ -484,7 +581,7 @@ function Field({ label, value, onChangeText, placeholder, multiline = false, key
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput
+      <LocalizedTextInput
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder || label}
@@ -496,6 +593,29 @@ function Field({ label, value, onChangeText, placeholder, multiline = false, key
         style={[fieldStyle, multiline && styles.multiline, !editable && styles.readOnly]}
       />
       {!!hint && <Text style={styles.hint}>{hint}</Text>}
+    </View>
+  );
+}
+
+function CityField({ label, value, onChangeText, fieldStyle }) {
+  return <View style={styles.field}>
+    <Text style={styles.label}>{label}</Text>
+    <PakistanCityPicker value={value} onChange={onChangeText} fieldStyle={fieldStyle} />
+  </View>;
+}
+
+function PricingField({ label, value, onChangeText, fieldStyle }) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <LocalizedTextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder="Enter amount"
+        placeholderTextColor="#999999"
+        keyboardType="number-pad"
+        style={fieldStyle}
+      />
     </View>
   );
 }
@@ -529,9 +649,15 @@ const styles = StyleSheet.create({
   visibilityText: { fontSize: 10 },
   field: { marginBottom: 13 },
   label: { fontSize: 13, fontWeight: "600", marginBottom: 6 },
+  choiceRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  choiceChip: { minHeight: 38, borderWidth: 1, borderRadius: 20, paddingHorizontal: 12, justifyContent: "center", alignItems: "center" },
+  choiceText: { fontSize: 12, fontWeight: "600" },
   input: { minHeight: 46, borderWidth: 1, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   multiline: { minHeight: 100 },
   readOnly: { opacity: 0.65 },
+  commissionReadOnly: { minHeight: 66, borderWidth: 1, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
+  commissionReadOnlyCopy: { flex: 1, paddingRight: 12 },
+  commissionValue: { color: "#6D4D35", fontSize: 18, fontWeight: "800" },
   hint: { fontSize: 11, color: "#888888", marginTop: 4 },
   saveButton: { height: 52, backgroundColor: "#6D4D35", borderRadius: 13, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8 },
   disabledButton: { opacity: 0.7 },

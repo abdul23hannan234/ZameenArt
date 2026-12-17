@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
+import { useFocusEffect } from "@react-navigation/native";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   Modal,
@@ -12,11 +12,14 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import Alert from "../utils/LocalizedAlert";
 import { Ionicons } from "@expo/vector-icons";
 import Text from "./ThemedText";
 import { useTheme } from "../Theme/ThemeProvider";
 import { supabase } from "@/Supabase";
-import { downloadDesignImage, saveDesignImage, shareDesignLink } from "../utils/templateDesignActions";
+import { downloadTemplateImages, shareTemplateLink } from "../utils/templateDesignActions";
+import { getLocalSavedTemplateDesigns, getLocalTemplateActionStatuses, recordLocalTemplateActionStatus, saveTemplateDesignLocally } from "../utils/savedTemplateDesigns";
+import { recordTemplateAction } from "../utils/recordTemplateAction";
 
 const DESIGN_TYPES = {
   "2d_architecture": "2D Architecture",
@@ -29,7 +32,7 @@ const formatBudget = (amount) => {
   return Number.isFinite(value) && value > 0 ? `Rs. ${value.toLocaleString("en-PK")}` : null;
 };
 
-export default function TemplateGallery({ navigation, styleName }) {
+export default function TemplateGallery({ navigation, route, styleName }) {
   const { theme, darkMode } = useTheme();
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -37,26 +40,56 @@ export default function TemplateGallery({ navigation, styleName }) {
   const [error, setError] = useState("");
   const [selectedImage, setSelectedImage] = useState(null);
   const [busyAction, setBusyAction] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [metricsError, setMetricsError] = useState("");
+  const [completedActions, setCompletedActions] = useState({});
   const title = `${styleName[0].toUpperCase()}${styleName.slice(1)}`;
+  const sharedTemplateId = route?.params?.templateId;
 
   const loadTemplates = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError("");
+    setMetricsError("");
 
-    const { data, error: queryError } = await supabase
+    const { data: authData } = await supabase.auth.getUser();
+    const adminView = authData?.user?.app_metadata?.role === "admin";
+    setIsAdmin(adminView);
+    const actionStatuses = await getLocalTemplateActionStatuses(authData?.user?.id);
+    const savedDesigns = await getLocalSavedTemplateDesigns(authData?.user?.id);
+    for (const design of savedDesigns) {
+      if (design.template_id) actionStatuses[design.template_id] = { ...(actionStatuses[design.template_id] || {}), save: true };
+    }
+    setCompletedActions(actionStatuses);
+
+    let query = supabase
       .from("templates")
       .select("id, title, style, area_size, area_unit, estimated_budget, description, template_images(id, design_type, image_url)")
       .eq("style", styleName)
       .eq("is_active", true)
       .order("created_at", { ascending: false });
 
+    if (sharedTemplateId) query = query.eq("id", sharedTemplateId);
+
+    const { data, error: queryError } = await query;
+
     if (queryError) {
       setError(queryError.message || "Templates could not be loaded.");
       setTemplates([]);
     } else {
+      let metricsByTemplate = new Map();
+      if (adminView && data?.length) {
+        const { data: metricRows, error: metricError } = await supabase
+          .from("template_action_counts")
+          .select("template_id, download_count, save_count, share_count")
+          .in("template_id", data.map((template) => template.id));
+        if (metricError) setMetricsError("Run the template action counts SQL to show download, save, and share totals here.");
+        else metricsByTemplate = new Map((metricRows || []).map((row) => [row.template_id, row]));
+      }
+
       setTemplates((data || []).map((template) => ({
         ...template,
+        metrics: metricsByTemplate.get(template.id) || { download_count: 0, save_count: 0, share_count: 0 },
         images: (template.template_images || [])
           .filter((image) => image.image_url)
           .map((image) => ({
@@ -69,15 +102,20 @@ export default function TemplateGallery({ navigation, styleName }) {
 
     setLoading(false);
     setRefreshing(false);
-  }, [styleName]);
+  }, [sharedTemplateId, styleName]);
 
-  useEffect(() => { loadTemplates(); }, [loadTemplates]);
+  useFocusEffect(useCallback(() => { loadTemplates(); }, [loadTemplates]));
 
-  const downloadDesign = async (image, designTitle) => {
-    if (!image?.image) return;
+  const downloadDesign = async (images, designTitle, templateId) => {
+    if (!images?.length) return;
     try {
-      setBusyAction(`download-${image.id}`);
-      await downloadDesignImage(image.image, designTitle);
+      setBusyAction(`download-${designTitle}`);
+      const activityRecorded = await downloadTemplateImages(images, designTitle, templateId);
+      const { data: { user } } = await supabase.auth.getUser();
+      const nextStatuses = await recordLocalTemplateActionStatus(user?.id, templateId, "download");
+      setCompletedActions(nextStatuses);
+      if (!activityRecorded) Alert.alert("Activity not recorded", "The download completed, but its admin record could not be saved to Supabase. Check that the template activity SQL has been run.");
+      if (isAdmin) await loadTemplates(true);
     } catch (downloadError) {
       Alert.alert("Download failed", downloadError?.message || "Unable to download this design.");
     } finally {
@@ -85,11 +123,29 @@ export default function TemplateGallery({ navigation, styleName }) {
     }
   };
 
-  const saveDesign = async (image, designTitle) => {
-    if (!image?.image) return;
+  const saveDesign = async (image, designTitle, templateId, templateImages = [image]) => {
+    const imagesToSave = (templateImages || [image]).filter((entry) => entry?.image);
+    if (!imagesToSave.length) return;
     try {
       setBusyAction(`save-${image.id}`);
-      await saveDesignImage(image.image, designTitle);
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Please sign in to save this design.");
+      const savedAt = new Date().toISOString();
+      const localRows = imagesToSave.map((entry) => ({
+        id: `local-${entry.id}`, user_id: user.id, template_id: templateId,
+        template_image_id: entry.id, title: designTitle, style: styleName,
+        design_type: entry.type, image_url: entry.image, created_at: savedAt,
+      }));
+      for (const row of localRows) await saveTemplateDesignLocally(user.id, row);
+      const { error: saveError } = await supabase
+        .from("user_saved_template_designs")
+        .upsert(imagesToSave.map((entry) => ({ user_id: user.id, template_id: templateId, template_image_id: entry.id })), { onConflict: "user_id,template_image_id" });
+      if (saveError && !/user_saved_template_designs|schema cache|does not exist/i.test(saveError.message || "")) throw saveError;
+      const nextStatuses = await recordLocalTemplateActionStatus(user.id, templateId, "save");
+      setCompletedActions(nextStatuses);
+      const activityRecorded = await recordTemplateAction(templateId, "save");
+      if (!activityRecorded) Alert.alert("Activity not recorded", "The design was saved, but its admin record could not be saved to Supabase. Check that the template activity SQL has been run.");
+      if (isAdmin) await loadTemplates(true);
     } catch (saveError) {
       Alert.alert("Save failed", saveError?.message || "Unable to save this design.");
     } finally {
@@ -97,11 +153,13 @@ export default function TemplateGallery({ navigation, styleName }) {
     }
   };
 
-  const shareDesignLink = async (image, designTitle) => {
-    if (!image?.image) return;
+  const shareDesignLink = async (templateId, designTitle) => {
+    if (!templateId) return;
     try {
-      setBusyAction(`share-${image.id}`);
-      await shareDesignLink(image.image, designTitle, image.type);
+      setBusyAction(`share-${templateId}`);
+      const activityRecorded = await shareTemplateLink(templateId, designTitle);
+      if (!activityRecorded) Alert.alert("Activity not recorded", "The share action completed, but its admin record could not be saved to Supabase. Check that the template activity SQL has been run.");
+      if (isAdmin) await loadTemplates(true);
     } catch (shareError) {
       if (shareError?.name !== "AbortError") {
         Alert.alert("Share failed", shareError?.message || "Unable to share this design link.");
@@ -111,19 +169,16 @@ export default function TemplateGallery({ navigation, styleName }) {
     }
   };
 
-  const renderActions = (image, designTitle) => (
+  const renderActions = (image, designTitle, templateId, templateImages = [image]) => (
     <View style={styles.actionRow}>
-      <TouchableOpacity style={styles.actionButton} onPress={() => downloadDesign(image, designTitle)} disabled={!!busyAction} accessibilityRole="button" accessibilityLabel={`Download ${designTitle}`}>
-        {busyAction === `download-${image.id}` ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name="download-outline" size={17} color="#704329" />}
-        <Text style={styles.actionText}>Download</Text>
+      <TouchableOpacity style={styles.actionButton} onPress={() => downloadDesign(templateImages, designTitle, templateId)} disabled={!!busyAction} accessibilityRole="button" accessibilityLabel={completedActions[templateId]?.download ? `${designTitle} already downloaded` : `Download all ${templateImages.length} ${designTitle} images`}>
+        {busyAction === `download-${designTitle}` ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name={completedActions[templateId]?.download ? "checkmark-circle" : "download-outline"} size={20} color={completedActions[templateId]?.download ? "#3D8B5A" : "#704329"} />}
       </TouchableOpacity>
-      <TouchableOpacity style={styles.actionButton} onPress={() => saveDesign(image, designTitle)} disabled={!!busyAction} accessibilityRole="button" accessibilityLabel={`Save ${designTitle}`}>
-        {busyAction === `save-${image.id}` ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name="bookmark-outline" size={17} color="#704329" />}
-        <Text style={styles.actionText}>Save</Text>
+      <TouchableOpacity style={styles.actionButton} onPress={() => saveDesign(image, designTitle, templateId, templateImages)} disabled={!!busyAction} accessibilityRole="button" accessibilityLabel={completedActions[templateId]?.save ? `${designTitle} already saved` : `Save ${designTitle}`}>
+        {busyAction === `save-${image.id}` ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name={completedActions[templateId]?.save ? "checkmark-circle" : "bookmark-outline"} size={20} color={completedActions[templateId]?.save ? "#3D8B5A" : "#704329"} />}
       </TouchableOpacity>
-      <TouchableOpacity style={styles.actionButton} onPress={() => shareDesignLink(image, designTitle)} disabled={!!busyAction} accessibilityRole="button" accessibilityLabel={`Share ${designTitle} link`}>
-        {busyAction === `share-${image.id}` ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name="share-social-outline" size={17} color="#704329" />}
-        <Text style={styles.actionText}>Share link</Text>
+      <TouchableOpacity style={styles.actionButton} onPress={() => shareDesignLink(templateId, designTitle)} disabled={!!busyAction} accessibilityRole="button" accessibilityLabel={`Share ${designTitle} template link`}>
+        {busyAction === `share-${templateId}` ? <ActivityIndicator size="small" color="#704329" /> : <Ionicons name="share-social-outline" size={20} color="#704329" />}
       </TouchableOpacity>
     </View>
   );
@@ -143,10 +198,20 @@ export default function TemplateGallery({ navigation, styleName }) {
           <View style={styles.homeIcon}><Ionicons name="home-outline" size={21} color="#FFFFFF" /></View>
         </View>
 
+        {isAdmin && <View style={styles.metricsBlock}>
+          <Text style={styles.metricsHeading}>Template activity</Text>
+          {!!metricsError && <Text style={styles.metricsError}>{metricsError}</Text>}
+          <View style={styles.metricsRow}>
+            <Text style={styles.metric}>↓ {Number(item.metrics?.download_count || 0)} downloads</Text>
+            <Text style={styles.metric}>♡ {Number(item.metrics?.save_count || 0)} saves</Text>
+            <Text style={styles.metric}>↗ {Number(item.metrics?.share_count || 0)} shares</Text>
+          </View>
+        </View>}
+
         {item.images.length ? (
           <View style={styles.imageRow}>
             {item.images.map((image) => (
-              <TouchableOpacity key={image.id} style={styles.imageContainer} onPress={() => setSelectedImage({ ...image, title: item.title })} activeOpacity={0.85}>
+              <TouchableOpacity key={image.id} style={styles.imageContainer} onPress={() => setSelectedImage({ ...image, title: item.title, templateId: item.id, templateImages: item.images })} activeOpacity={0.85}>
                 <Image source={{ uri: image.image }} style={styles.cardImage} resizeMode="cover" />
                 <View style={styles.imageLabel}><Text numberOfLines={1} style={styles.imageLabelText}>{image.type}</Text></View>
               </TouchableOpacity>
@@ -161,8 +226,8 @@ export default function TemplateGallery({ navigation, styleName }) {
 
         {!!item.description && <Text style={[styles.description, darkMode && { color: theme.subText }]}>{item.description}</Text>}
         {!!item.images.length && <>
-          {renderActions(item.images[0], item.title)}
-          <TouchableOpacity style={styles.viewButton} onPress={() => setSelectedImage({ ...item.images[0], title: item.title })} activeOpacity={0.8}>
+          {renderActions(item.images[0], item.title, item.id, item.images)}
+          <TouchableOpacity style={styles.viewButton} onPress={() => setSelectedImage({ ...item.images[0], title: item.title, templateId: item.id, templateImages: item.images })} activeOpacity={0.8}>
             <Ionicons name="images-outline" size={18} color="#FFFFFF" />
             <Text style={styles.viewButtonText}>View Design</Text>
           </TouchableOpacity>
@@ -221,7 +286,7 @@ export default function TemplateGallery({ navigation, styleName }) {
             <Image source={{ uri: selectedImage.image }} style={styles.previewImage} resizeMode="contain" />
             <Text style={styles.previewTitle}>{selectedImage.title}</Text>
             <Text style={styles.previewType}>{selectedImage.type}</Text>
-            <View style={styles.previewActions}>{renderActions(selectedImage, selectedImage.title)}</View>
+            <View style={styles.previewActions}>{renderActions(selectedImage, selectedImage.title, selectedImage.templateId, selectedImage.templateImages || [selectedImage])}</View>
           </>}
         </View>
       </Modal>
@@ -253,11 +318,15 @@ const styles = StyleSheet.create({
   noImages: { minHeight: 90, alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 11, backgroundColor: "#F8F3EC" },
   noImagesText: { color: "#827469", fontSize: 12 },
   description: { color: "#64574E", fontSize: 12, lineHeight: 18, marginTop: 10 },
+  metricsBlock: { marginTop: 12, padding: 11, borderRadius: 11, backgroundColor: "#F8F3EC", borderWidth: 1, borderColor: "#E8DDD4" },
+  metricsHeading: { color: "#704329", fontSize: 12, fontWeight: "800", marginBottom: 7 },
+  metricsError: { color: "#9A5C45", fontSize: 11, lineHeight: 16, marginBottom: 6 },
+  metricsRow: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  metric: { color: "#64574E", fontSize: 11, fontWeight: "600" },
   viewButton: { height: 42, borderRadius: 11, backgroundColor: "#704329", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 12 },
   viewButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
-  actionRow: { flexDirection: "row", justifyContent: "space-around", alignItems: "center", paddingTop: 12, gap: 6 },
-  actionButton: { minHeight: 39, flex: 1, borderRadius: 9, borderWidth: 1, borderColor: "#E8DDD4", backgroundColor: "#FCFAF8", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: 4 },
-  actionText: { color: "#704329", fontSize: 10, fontWeight: "700" },
+  actionRow: { flexDirection: "row", justifyContent: "flex-start", alignItems: "center", paddingTop: 12, gap: 8 },
+  actionButton: { width: 42, height: 40, borderRadius: 9, borderWidth: 1, borderColor: "#E8DDD4", backgroundColor: "#FCFAF8", alignItems: "center", justifyContent: "center" },
   state: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 10 },
   stateTitle: { color: "#38291F", fontSize: 17, fontWeight: "800", textAlign: "center" },
   stateText: { color: "#827469", fontSize: 13, textAlign: "center", lineHeight: 19 },

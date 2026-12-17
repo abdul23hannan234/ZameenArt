@@ -1,14 +1,18 @@
 import React, { useState } from "react";
-import { SafeAreaView, View, StyleSheet, TouchableOpacity, Image, Alert, ScrollView, ActivityIndicator } from 'react-native';
+import { SafeAreaView, View, StyleSheet, TouchableOpacity, Image, ScrollView, ActivityIndicator } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
 import Text from './ThemedText';
 
 import { Ionicons, FontAwesome5 } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { supabase } from '../../Supabase';
+import { readPickedImageBytes } from '../utils/readLocalFileBytes';
 
 const CNICImage = ({ navigation }) => {
   const [frontImage, setFrontImage] = useState(null);
   const [backImage, setBackImage] = useState(null);
+  const [frontAsset, setFrontAsset] = useState(null);
+  const [backAsset, setBackAsset] = useState(null);
   const [saving, setSaving] = useState(false);
 
   // ========================================
@@ -32,6 +36,7 @@ const CNICImage = ({ navigation }) => {
         mediaTypes: ["images"],
         allowsEditing: false,
         quality: 0.8,
+        base64: true,
       });
 
       if (!result.canceled) {
@@ -51,8 +56,10 @@ const CNICImage = ({ navigation }) => {
 
         if (side === "front") {
           setFrontImage(selectedImage.uri);
+          setFrontAsset(selectedImage);
         } else {
           setBackImage(selectedImage.uri);
+          setBackAsset(selectedImage);
         }
       }
     } catch (error) {
@@ -67,8 +74,10 @@ const CNICImage = ({ navigation }) => {
   const removeImage = (side) => {
     if (side === "front") {
       setFrontImage(null);
+      setFrontAsset(null);
     } else {
       setBackImage(null);
+      setBackAsset(null);
     }
   };
 
@@ -77,15 +86,15 @@ const CNICImage = ({ navigation }) => {
   // (arrayBuffer use kiya hai, Expo mein blob se kabhi kabhi
   //  0 byte file upload ho jati hai)
   // ========================================
-  const uploadImage = async (uri, path) => {
-    const response = await fetch(uri);
-    const arrayBuffer = await response.arrayBuffer();
+  const uploadImage = async (asset, path) => {
+    const arrayBuffer = await readPickedImageBytes(asset);
+    const contentType = asset?.mimeType || 'image/jpeg';
 
     const { error: uploadError } = await supabase.storage
       .from('architect-uploads')
       .upload(path, arrayBuffer, {
         upsert: true,
-        contentType: 'image/jpeg',
+        contentType,
       });
 
     if (uploadError) {
@@ -122,13 +131,13 @@ const CNICImage = ({ navigation }) => {
       }
 
       const frontUrl = await uploadImage(
-        frontImage,
-        `${user.id}/cnic_front.jpg`
+        frontAsset || { uri: frontImage },
+        `${user.id}/cnic_front.${frontAsset?.mimeType?.includes('png') ? 'png' : 'jpg'}`
       );
 
       const backUrl = await uploadImage(
-        backImage,
-        `${user.id}/cnic_back.jpg`
+        backAsset || { uri: backImage },
+        `${user.id}/cnic_back.${backAsset?.mimeType?.includes('png') ? 'png' : 'jpg'}`
       );
 
       // Front aur back alag alag columns mein save

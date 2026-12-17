@@ -4,17 +4,20 @@ import {
   StyleSheet,
   Image,
   TouchableOpacity,
-  TextInput,
   FlatList,
   KeyboardAvoidingView,
   Platform,
   ImageBackground,
   ActivityIndicator,
-  Alert,
+  Linking,
 } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { File } from 'expo-file-system';
+import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../Theme/ThemeProvider';
 import { supabase } from '../../Supabase';
 import { playAlertSound } from '../utils/playAlertSound';
@@ -39,7 +42,11 @@ const MessageScreen = ({ navigation, route }) => {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [imageError, setImageError] = useState('');
+  const [selectedMessageIds, setSelectedMessageIds] = useState([]);
+  const [deletingSelected, setDeletingSelected] = useState(false);
   const meRef = useRef(null);
+  const longPressedMessageId = useRef(null);
 
   // 1) user + conversation (agar nahi hai to dhoondo ya banao)
   useEffect(() => {
@@ -154,6 +161,70 @@ const MessageScreen = ({ navigation, route }) => {
   const pushLocal = (m) =>
     setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
 
+  const toggleMessageSelection = (id) => {
+    setSelectedMessageIds((current) =>
+      current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
+    );
+  };
+
+  const deleteSelectedMessages = async () => {
+    if (!me || !conversationId || selectedMessageIds.length === 0 || deletingSelected) return;
+    const ids = selectedMessageIds;
+    setDeletingSelected(true);
+    const { error } = await supabase
+      .from('messages')
+      .delete()
+      .eq('conversation_id', conversationId)
+      .in('id', ids);
+    setDeletingSelected(false);
+
+    if (error) {
+      console.warn('Delete selected messages failed:', error.message);
+      Alert.alert('Unable to delete messages', error.message);
+      return;
+    }
+
+    setMessages((current) => current.filter((item) => !ids.includes(item.id)));
+    setSelectedMessageIds([]);
+  };
+
+  const confirmDeleteSelectedMessages = () => {
+    const messageCount = selectedMessageIds.length;
+    const prompt = `Delete ${messageCount} selected message${messageCount === 1 ? '' : 's'}?`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(prompt)) deleteSelectedMessages();
+      return;
+    }
+
+    Alert.alert('Delete selected messages?', prompt, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: deleteSelectedMessages },
+    ]);
+  };
+
+  const copySelectedMessages = async () => {
+    const selectedContent = messages
+      .filter((item) => selectedMessageIds.includes(item.id))
+      .slice()
+      .reverse()
+      .map((item) => item.content || item.image_url || '')
+      .filter(Boolean)
+      .join('\n');
+
+    if (!selectedContent) {
+      Alert.alert('Nothing to copy', 'The selected messages have no copyable text.');
+      return;
+    }
+
+    try {
+      await Clipboard.setStringAsync(selectedContent);
+      setSelectedMessageIds([]);
+    } catch (error) {
+      console.warn('Copy selected messages failed:', error?.message);
+      Alert.alert('Copy failed', 'Could not copy the selected messages.');
+    }
+  };
+
   // SEND TEXT
   const sendMessage = async () => {
     const text = message.trim();
@@ -190,7 +261,11 @@ const MessageScreen = ({ navigation, route }) => {
 
   // IMAGE PICKER + UPLOAD
   const openImagePicker = async () => {
-    if (!conversationId) return;
+    setImageError('');
+    if (!conversationId) {
+      setImageError('Chat is still opening. Please wait a moment and try again.');
+      return;
+    }
 
     try {
       // Web opens the browser file picker directly; the native permission
@@ -220,9 +295,17 @@ const MessageScreen = ({ navigation, route }) => {
       const ext = (mimeType.split('/')[1] || 'jpeg').replace('jpeg', 'jpg');
       const path = `${conversationId}/${Date.now()}.${ext}`;
 
-      const res = await fetch(uri);
-      if (!res.ok) throw new Error('The selected image could not be read. Please choose it again.');
-      const buffer = await res.arrayBuffer();
+      let buffer;
+      if (Platform.OS === 'web') {
+        const res = await fetch(uri);
+        if (!res.ok) throw new Error('The selected image could not be read. Please choose it again.');
+        buffer = await res.arrayBuffer();
+      } else {
+        // Android gallery assets can use content:// URIs; read them through
+        // Expo FileSystem instead of fetch, which may return a non-OK response.
+        buffer = await new File(uri).arrayBuffer();
+      }
+      if (!buffer.byteLength) throw new Error('The selected image is empty. Please choose another image.');
 
       const { error: upErr } = await supabase.storage
         .from(STORAGE_BUCKET)
@@ -249,7 +332,9 @@ const MessageScreen = ({ navigation, route }) => {
       }
       pushLocal(data);
     } catch (e) {
-      const details = e.message || 'Upload failed';
+      const details = e?.message || 'Image upload failed. Please try again.';
+      console.warn('[MessageScreen] image upload failed:', e);
+      setImageError(details);
       if (/bucket not found|row-level security|permission/i.test(details)) {
         Alert.alert('Image not sent', `${details}\n\nCheck that the chat-images Supabase Storage bucket and its upload policy are set up.`);
       } else {
@@ -263,17 +348,48 @@ const MessageScreen = ({ navigation, route }) => {
   // RENDER MESSAGE
   const renderItem = ({ item }) => {
     const isMe = item.sender_id === me;
+    const isSelected = selectedMessageIds.includes(item.id);
+    const contentParts = item.content ? item.content.split(/(https?:\/\/[^\s]+)/gi) : [];
 
     return (
-      <View
+      <TouchableOpacity
+        activeOpacity={0.9}
+        delayLongPress={500}
+        onLongPress={() => {
+          longPressedMessageId.current = item.id;
+          toggleMessageSelection(item.id);
+        }}
+        onPress={() => {
+          if (longPressedMessageId.current === item.id) {
+            longPressedMessageId.current = null;
+            return;
+          }
+          if (selectedMessageIds.length > 0) toggleMessageSelection(item.id);
+        }}
         style={[
           styles.messageContainer,
           isMe ? styles.myMessage : styles.otherMessage,
           darkMode && { backgroundColor: isMe ? '#3b4a2f' : theme.card },
+          isSelected && styles.selectedMessage,
         ]}>
         {!!item.content && (
           <Text style={[styles.messageText, darkMode && { color: theme.text }]}>
-            {item.content}
+            {contentParts.map((part, index) => {
+              if (!/^https?:\/\//i.test(part)) return part;
+              const trailingPunctuation = part.match(/[),.!?;:]+$/)?.[0] || '';
+              const url = trailingPunctuation ? part.slice(0, -trailingPunctuation.length) : part;
+              return (
+                <Text
+                  key={`link-${index}`}
+                  accessibilityRole="link"
+                  onPress={() => Linking.openURL(url).catch(() => {
+                    Alert.alert('Link unavailable', 'This link could not be opened. The shared page may not be published yet.');
+                  })}
+                  style={styles.messageLink}>
+                  {url}
+                </Text>
+              );
+            })}
           </Text>
         )}
 
@@ -292,7 +408,7 @@ const MessageScreen = ({ navigation, route }) => {
             />
           )}
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
@@ -325,6 +441,23 @@ const MessageScreen = ({ navigation, route }) => {
 
         </View>
 
+        {selectedMessageIds.length > 0 && (
+          <View style={[styles.selectionToolbar, darkMode && { backgroundColor: theme.card, borderBottomColor: theme.border }]}>
+            <Text style={[styles.selectionCount, darkMode && { color: theme.text }]}>{selectedMessageIds.length} selected</Text>
+            <View style={styles.selectionActions}>
+              <TouchableOpacity onPress={copySelectedMessages} accessibilityRole="button" accessibilityLabel="Copy selected messages" style={styles.selectionIconButton}>
+                <Ionicons name="copy-outline" size={20} color={darkMode ? theme.text : '#6D4D35'} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={confirmDeleteSelectedMessages} disabled={deletingSelected} accessibilityRole="button" accessibilityLabel="Delete selected messages" style={styles.selectionIconButton}>
+                {deletingSelected ? <ActivityIndicator size="small" color="#B42318" /> : <Ionicons name="trash-outline" size={20} color="#B42318" />}
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setSelectedMessageIds([])} accessibilityRole="button" accessibilityLabel="Cancel message selection" style={styles.selectionIconButton}>
+                <Ionicons name="close" size={22} color={darkMode ? theme.text : '#6D4D35'} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {/* CHAT */}
         {loading ? (
           <ActivityIndicator size="large" color="#6D4D35" style={{ flex: 1 }} />
@@ -339,42 +472,50 @@ const MessageScreen = ({ navigation, route }) => {
         )}
 
         {/* INPUT BAR */}
-        <View style={styles.bottomBar}>
-          <View style={[styles.inputContainer, darkMode && { backgroundColor: theme.card }]}>
-            <TextInput
-              placeholder="Message"
-              placeholderTextColor={darkMode ? theme.subText : '#999'}
-              style={[styles.input, darkMode && { color: theme.text }]}
-              value={message}
-              onChangeText={setMessage}
-              onSubmitEditing={sendMessage}
-              returnKeyType="send"
-            />
-
-            <TouchableOpacity onPress={openImagePicker}>
-              <Ionicons name="attach" size={24} color={darkMode ? theme.subText : '#555'} />
-            </TouchableOpacity>
-
-            <TouchableOpacity onPress={openImagePicker}>
-              <Ionicons
-                name="camera-outline"
-                size={24}
-                color={darkMode ? theme.subText : '#555'}
-                style={{ marginLeft: 10 }}
+        <View style={styles.bottomArea}>
+          {!!imageError && (
+            <Text accessibilityRole="alert" style={styles.imageError}>
+              Image not sent: {imageError}
+            </Text>
+          )}
+          {sending && <ActivityIndicator size="small" color="#704329" style={styles.uploadProgress} />}
+          <View style={styles.bottomBar}>
+            <View style={[styles.inputContainer, darkMode && { backgroundColor: theme.card }]}>
+              <LocalizedTextInput
+                placeholder="Message"
+                placeholderTextColor={darkMode ? theme.subText : '#999'}
+                style={[styles.input, darkMode && { color: theme.text }]}
+                value={message}
+                onChangeText={setMessage}
+                onSubmitEditing={sendMessage}
+                returnKeyType="send"
               />
+
+              <TouchableOpacity onPress={openImagePicker} disabled={sending} accessibilityRole="button" accessibilityLabel="Attach image">
+                <Ionicons name="attach" size={24} color={darkMode ? theme.subText : '#555'} />
+              </TouchableOpacity>
+
+              <TouchableOpacity onPress={openImagePicker} disabled={sending} accessibilityRole="button" accessibilityLabel="Choose image">
+                <Ionicons
+                  name="camera-outline"
+                  size={24}
+                  color={darkMode ? theme.subText : '#555'}
+                  style={{ marginLeft: 10 }}
+                />
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.sendBtn, sending && { opacity: 0.6 }]}
+              onPress={sendMessage}
+              disabled={sending}>
+              {sending ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Ionicons name="send" size={22} color="#fff" />
+              )}
             </TouchableOpacity>
           </View>
-
-          <TouchableOpacity
-            style={[styles.sendBtn, sending && { opacity: 0.6 }]}
-            onPress={sendMessage}
-            disabled={sending}>
-            {sending ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Ionicons name="send" size={22} color="#fff" />
-            )}
-          </TouchableOpacity>
         </View>
       </ImageBackground>
     </KeyboardAvoidingView>
@@ -402,11 +543,29 @@ const styles = StyleSheet.create({
 
   messageContainer: { maxWidth: '75%', padding: 10, borderRadius: 12, margin: 8 },
 
+  selectedMessage: { borderWidth: 2, borderColor: '#6D4D35' },
+
+  selectionToolbar: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    backgroundColor: '#fff',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#ddd',
+  },
+
+  selectionCount: { color: '#333', fontSize: 13, fontWeight: '600' },
+  selectionActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  selectionIconButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+
   myMessage: { backgroundColor: '#DCF8C5', alignSelf: 'flex-end' },
 
   otherMessage: { backgroundColor: '#fff', alignSelf: 'flex-start' },
 
   messageText: { fontSize: 16, color: '#000' },
+  messageLink: { color: '#075EAA', textDecorationLine: 'underline' },
 
   chatImage: { width: 200, height: 200, borderRadius: 15, resizeMode: 'cover' },
 
@@ -421,6 +580,10 @@ const styles = StyleSheet.create({
     paddingBottom: 25,
   },
 
+  bottomArea: { paddingBottom: 4 },
+  imageError: { color: '#B42318', fontSize: 12, paddingHorizontal: 16, paddingBottom: 8 },
+  uploadProgress: { alignSelf: 'flex-start', marginLeft: 18, marginBottom: 6 },
+
   inputContainer: {
     flex: 1,
     flexDirection: 'row',
@@ -431,7 +594,15 @@ const styles = StyleSheet.create({
     height: 55,
   },
 
-  input: { flex: 1, fontSize: 16 },
+  input: {
+    flex: 1,
+    fontSize: 16,
+    borderWidth: 0,
+    outlineStyle: 'none',
+    outlineWidth: 0,
+    boxShadow: 'none',
+    backgroundColor: 'transparent',
+  },
 
   sendBtn: {
     width: 50,

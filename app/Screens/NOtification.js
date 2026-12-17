@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -8,13 +8,16 @@ import {
   SafeAreaView,
   ActivityIndicator,
   RefreshControl,
-  Alert,
   Modal,
+  Platform,
 } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
 import Text from './ThemedText';
+import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from "../Theme/ThemeProvider";
 import { supabase } from '@/Supabase';
 import getNotificationCopy from '../utils/notificationCopy';
+import { translateText } from '../i18n/translations';
 
 // =========================================================
 // HELPERS: public.notifications row -> UI item
@@ -28,16 +31,16 @@ const GREEN = '#4CAF50';
 const RED = '#D9534F';
 const BROWN = '#A26E4F';
 
-const timeAgo = (iso) => {
+const timeAgo = (iso, language = 'English') => {
   if (!iso) return '';
 
   const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
 
-  if (diff < 60) return 'Just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} hour ago`;
-  if (diff < 172800) return 'Yesterday';
-  if (diff < 604800) return `${Math.floor(diff / 86400)} days ago`;
+  if (diff < 60) return translateText(language, 'Just now');
+  if (diff < 3600) return translateText(language, `${Math.floor(diff / 60)} min ago`);
+  if (diff < 86400) return translateText(language, `${Math.floor(diff / 3600)} hour ago`);
+  if (diff < 172800) return translateText(language, 'Yesterday');
+  if (diff < 604800) return translateText(language, `${Math.floor(diff / 86400)} days ago`);
 
   return new Date(iso).toLocaleDateString('en-US', {
     month: 'short',
@@ -60,7 +63,7 @@ const formatBudgetPKR = (value) => {
   return `PKR ${n.toLocaleString('en-US')}`;
 };
 
-const mapRow = (row) => {
+const mapRow = (row, language = 'English') => {
   const type = String(row.type || 'general').toLowerCase();
   const data = row.data || {};
   const notificationCopy = getNotificationCopy(row);
@@ -79,16 +82,19 @@ const mapRow = (row) => {
     color = GREEN;
   } else if (type === 'message') {
     icon = '✉';
+  } else if (type === 'project_complaint' || type === 'profile_complaint') {
+    icon = '⚑';
+    color = RED;
   }
 
   return {
     id: row.id,
     // tabs: Requests / Updates
     type: type.startsWith('request') ? 'Requests' : 'Updates',
-    title: notificationCopy.title,
-    message: notificationCopy.body,
+    title: translateText(language, notificationCopy.title),
+    message: translateText(language, notificationCopy.body),
     createdAt: row.created_at,
-    time: timeAgo(row.created_at),
+    time: timeAgo(row.created_at, language),
     icon,
     color,
     unread: !row.is_read,
@@ -111,7 +117,8 @@ const mapRow = (row) => {
 };
 
 const Notification = ({ navigation }) => {
-  const { theme, darkMode } = useTheme();
+  const { theme, darkMode, language } = useTheme();
+  const isRTL = language === 'Urdu';
   const [activeTab, setActiveTab] = useState('All');
 
   const [notifications, setNotifications] = useState([]);
@@ -119,6 +126,9 @@ const Notification = ({ navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [userId, setUserId] = useState(null);
   const [selected, setSelected] = useState(null); // popup mein khuli notification
+  const [selectedNotificationIds, setSelectedNotificationIds] = useState([]);
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const longPressedNotificationId = useRef(null);
   const [chatLoading, setChatLoading] = useState(false);
 
   const tabs = ['All', 'Requests', 'Updates'];
@@ -149,14 +159,14 @@ const Notification = ({ navigation }) => {
         return;
       }
 
-      setNotifications((data || []).map(mapRow));
+      setNotifications((data || []).map(row => mapRow(row, language)));
     } catch (err) {
       console.log('Notifications load error:', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     fetchNotifications();
@@ -177,7 +187,7 @@ const Notification = ({ navigation }) => {
           filter: `user_id=eq.${userId}`,
         },
         (payload) => {
-          const newItem = mapRow(payload.new);
+          const newItem = mapRow(payload.new, language);
 
           setNotifications((prev) =>
             prev.some((n) => n.id === newItem.id) ? prev : [newItem, ...prev]
@@ -189,7 +199,7 @@ const Notification = ({ navigation }) => {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [userId]);
+  }, [userId, language]);
 
   const filteredNotifications =
     activeTab === 'All'
@@ -197,6 +207,53 @@ const Notification = ({ navigation }) => {
       : notifications.filter(item => item.type === activeTab);
 
   const unreadCount = notifications.filter(item => item.unread).length;
+
+  const toggleNotificationSelection = (id) => {
+    setSelectedNotificationIds(previous =>
+      previous.includes(id)
+        ? previous.filter(selectedId => selectedId !== id)
+        : [...previous, id],
+    );
+  };
+
+  const deleteSelectedNotifications = async () => {
+    if (!userId || selectedNotificationIds.length === 0 || deletingSelected) return;
+    const ids = selectedNotificationIds;
+    setDeletingSelected(true);
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('user_id', userId)
+      .in('id', ids);
+    setDeletingSelected(false);
+
+    if (error) {
+      console.log('Delete selected notifications error:', error.message);
+      Alert.alert('Unable to delete notifications', error.message);
+      return;
+    }
+
+    setNotifications(previous => previous.filter(item => !ids.includes(item.id)));
+    setSelectedNotificationIds([]);
+  };
+
+  const confirmDeleteSelected = () => {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Delete ${selectedNotificationIds.length} selected notification${selectedNotificationIds.length === 1 ? '' : 's'}?`)) {
+        deleteSelectedNotifications();
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Delete selected notifications?',
+      `Delete ${selectedNotificationIds.length} selected notification${selectedNotificationIds.length === 1 ? '' : 's'}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: deleteSelectedNotifications },
+      ],
+    );
+  };
 
   const markAsRead = async (id) => {
     setNotifications(previous =>
@@ -230,6 +287,46 @@ const Notification = ({ navigation }) => {
       console.log('Mark all read error:', error.message);
       fetchNotifications();
     }
+  };
+
+  const deleteSingleNotification = async (item) => {
+    if (!userId) return;
+    const { error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', item.id)
+      .eq('user_id', userId);
+
+    if (error) {
+      console.log('Delete notification error:', error.message);
+      Alert.alert('Unable to delete notification', error.message);
+      return;
+    }
+
+    setNotifications(previous => previous.filter(notification => notification.id !== item.id));
+    if (selected?.id === item.id) closePopup();
+  };
+
+  const confirmDeleteNotification = (item) => {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm('This notification will be removed from your list. Delete it?')) {
+        deleteSingleNotification(item);
+      }
+      return;
+    }
+
+    Alert.alert(
+      'Delete notification?',
+      'This notification will be removed from your list.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => deleteSingleNotification(item),
+        },
+      ],
+    );
   };
 
   // Notification dabane par popup khulta hai
@@ -346,15 +443,15 @@ const Notification = ({ navigation }) => {
       />
 
       {/* Header */}
-      <View style={[styles.header, darkMode && { backgroundColor: theme.background }]}>
+      <View style={[styles.header, isRTL && styles.rowRTL, darkMode && { backgroundColor: theme.background }]}>
         <TouchableOpacity
           style={[styles.backButton, darkMode && { backgroundColor: theme.card }]}
           onPress={() => navigation.goBack()}
         >
-          <Text style={styles.backArrow}>‹</Text>
+          <Text style={styles.backArrow}>{isRTL ? '›' : '‹'}</Text>
         </TouchableOpacity>
 
-        <View style={styles.headerTitleContainer}>
+        <View style={[styles.headerTitleContainer, isRTL && styles.headerTitleContainerRTL]}>
           <Text style={styles.headerTitle}>Notifications</Text>
           <Text style={styles.headerSubtitle}>
             Stay updated with your projects
@@ -371,12 +468,12 @@ const Notification = ({ navigation }) => {
       </View>
 
       {/* Notification Summary */}
-      <View style={[styles.summaryCard, darkMode && { backgroundColor: theme.card }]}>
+      <View style={[styles.summaryCard, isRTL && styles.rowRTL, darkMode && { backgroundColor: theme.card }]}>
         <View style={[styles.summaryIcon, darkMode && { backgroundColor: theme.cardMuted }]}>
           <Text style={styles.summaryIconText}>♧</Text>
         </View>
 
-        <View style={styles.summaryContent}>
+        <View style={[styles.summaryContent, isRTL && styles.summaryContentRTL]}>
           <Text style={styles.summaryTitle}>
             {unreadCount > 0 ? 'New updates for you' : "You're all caught up!"}
           </Text>
@@ -387,11 +484,11 @@ const Notification = ({ navigation }) => {
           </Text>
         </View>
 
-        <Text style={styles.summaryArrow}>›</Text>
+        <Text style={styles.summaryArrow}>{isRTL ? '‹' : '›'}</Text>
       </View>
 
       {/* Tabs */}
-      <View style={styles.tabContainer}>
+      <View style={[styles.tabContainer, isRTL && styles.rowRTL]}>
         {tabs.map(tab => (
           <TouchableOpacity
             key={tab}
@@ -421,17 +518,30 @@ const Notification = ({ navigation }) => {
       </View>
 
       {/* Mark All Read */}
-      <View style={styles.sectionHeader}>
+      <View style={[styles.sectionHeader, isRTL && styles.rowRTL]}>
         <Text style={styles.sectionTitle}>
           {activeTab === 'All' ? 'Recent Activity' : activeTab}
         </Text>
 
-        <TouchableOpacity onPress={markAllAsRead} disabled={unreadCount === 0}>
+        {selectedNotificationIds.length === 0 && <TouchableOpacity onPress={markAllAsRead} disabled={unreadCount === 0}>
           <Text style={[styles.markReadText, unreadCount === 0 && { color: '#B4A69A' }]}>
             Mark all as read
           </Text>
-        </TouchableOpacity>
+        </TouchableOpacity>}
       </View>
+
+      {selectedNotificationIds.length > 0 && (
+        <View style={[styles.selectionToolbar, isRTL && styles.rowRTL]}>
+          <TouchableOpacity onPress={() => setSelectedNotificationIds([])}>
+            <Text style={styles.markReadText}>Cancel</Text>
+          </TouchableOpacity>
+          <Text style={styles.selectionCount}>{selectedNotificationIds.length} selected</Text>
+          <TouchableOpacity onPress={confirmDeleteSelected} disabled={deletingSelected} style={[styles.selectionDeleteButton, isRTL && styles.rowRTL]}>
+            {deletingSelected ? <ActivityIndicator size="small" color="#A34B43" /> : <Ionicons name="trash-outline" size={18} color="#A34B43" />}
+            <Text style={styles.selectionDeleteText}>Delete</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Notifications List */}
       {loading ? (
@@ -453,16 +563,36 @@ const Notification = ({ navigation }) => {
         >
           {filteredNotifications.length > 0 ? (
             filteredNotifications.map(item => (
-              <TouchableOpacity
+              (() => {
+                const isSelected = selectedNotificationIds.includes(item.id);
+                return (
+              <View
                 key={item.id}
-                activeOpacity={0.75}
                 style={[
                   styles.notificationCard,
+                  isRTL && styles.rowRTL,
                   item.unread && styles.unreadCard,
                   darkMode && { backgroundColor: item.unread ? theme.cardMuted : theme.card, borderColor: theme.border },
+                  isSelected && styles.selectedNotificationCard,
                 ]}
-                onPress={() => handleNotificationPress(item)}
               >
+                <TouchableOpacity
+                  style={[styles.notificationMain, isRTL && styles.rowRTL]}
+                  activeOpacity={0.75}
+                  delayLongPress={500}
+                  onLongPress={() => {
+                    longPressedNotificationId.current = item.id;
+                    toggleNotificationSelection(item.id);
+                  }}
+                  onPress={() => {
+                    if (longPressedNotificationId.current === item.id) {
+                      longPressedNotificationId.current = null;
+                      return;
+                    }
+                    if (selectedNotificationIds.length > 0) toggleNotificationSelection(item.id);
+                    else handleNotificationPress(item);
+                  }}
+                >
                 <View
                   style={[
                     styles.notificationIcon,
@@ -474,7 +604,7 @@ const Notification = ({ navigation }) => {
                   </Text>
                 </View>
 
-                <View style={styles.notificationContent}>
+                <View style={[styles.notificationContent, isRTL && styles.notificationContentRTL]}>
                   <View style={styles.titleRow}>
                     <Text style={styles.notificationTitle}>
                       {item.title}
@@ -487,7 +617,7 @@ const Notification = ({ navigation }) => {
                     {item.message}
                   </Text>
 
-                  <View style={styles.bottomRow}>
+                  <View style={[styles.bottomRow, isRTL && styles.rowRTL]}>
                     <Text style={styles.timeText}>{item.time}</Text>
 
                     {item.screen && (
@@ -497,7 +627,19 @@ const Notification = ({ navigation }) => {
                     )}
                   </View>
                 </View>
-              </TouchableOpacity>
+                <Ionicons name={isSelected ? 'checkmark-circle' : 'chevron-forward'} size={19} color={isSelected ? '#6D4D35' : '#999'} />
+                </TouchableOpacity>
+                {selectedNotificationIds.length === 0 && <TouchableOpacity
+                  style={[styles.singleDeleteButton, isRTL && styles.singleDeleteButtonRTL]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete notification"
+                  onPress={() => confirmDeleteNotification(item)}
+                >
+                  <Ionicons name="trash-outline" size={18} color="#A34B43" />
+                </TouchableOpacity>}
+              </View>
+                );
+              })()
             ))
           ) : (
             <View style={styles.emptyContainer}>
@@ -645,12 +787,40 @@ const Notification = ({ navigation }) => {
 export default Notification;
 
 const styles = StyleSheet.create({
+  rowRTL: {
+    flexDirection: 'row-reverse',
+  },
+
+  headerTitleContainerRTL: {
+    marginLeft: 0,
+    marginRight: 13,
+    alignItems: 'flex-end',
+  },
+
+  summaryContentRTL: {
+    marginLeft: 0,
+    marginRight: 13,
+    alignItems: 'flex-end',
+  },
+
+  notificationContentRTL: {
+    marginLeft: 0,
+    marginRight: 12,
+    alignItems: 'flex-end',
+  },
+
+  singleDeleteButtonRTL: {
+    marginLeft: 0,
+    marginRight: 8,
+  },
+
   container: {
     flex: 1,
     backgroundColor: '#FFFCFA',
   },
 
   header: {
+    marginTop: 35,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
@@ -822,6 +992,32 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
+  selectionToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+  },
+
+  selectionCount: {
+    color: '#6D4D35',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  selectionDeleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+
+  selectionDeleteText: {
+    color: '#A34B43',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+
   loaderContainer: {
     flex: 1,
     alignItems: 'center',
@@ -841,6 +1037,27 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     borderWidth: 1,
     borderColor: '#F0E9E3',
+  },
+
+  selectedNotificationCard: {
+    borderColor: '#6D4D35',
+    borderWidth: 2,
+    backgroundColor: '#F3EDE8',
+  },
+
+  notificationMain: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+
+  singleDeleteButton: {
+    width: 36,
+    height: 38,
+    marginLeft: 8,
+    borderRadius: 12,
+    backgroundColor: '#FBEFED',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   unreadCard: {

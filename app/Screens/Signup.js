@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { View, TextInput, TouchableOpacity, StyleSheet, Dimensions, ImageBackground, Alert, ActivityIndicator, ScrollView } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, Dimensions, ImageBackground, ActivityIndicator, ScrollView } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { useDispatch } from 'react-redux';
 import { setUser, setRole } from '../../redux/Slices/HomeDataSlice';
 import { supabase } from '@/Supabase';
 const { width, height } = Dimensions.get('window');
+const MIN_PASSWORD_LENGTH = 8;
 
 const Signup = ({ navigation, route }) => {
   const dispatch = useDispatch();
@@ -52,7 +55,7 @@ const Signup = ({ navigation, route }) => {
     const hasSpecialCharacter = /[!@#$%^&*()_+\-=[\]{};'\\:"|<>?,./`~]/.test(password);
 
     if (
-      password.length < 22 ||
+      password.length < MIN_PASSWORD_LENGTH ||
       !hasLowercase ||
       !hasUppercase ||
       !hasNumber ||
@@ -60,7 +63,7 @@ const Signup = ({ navigation, route }) => {
     ) {
       showError(
         'Invalid password',
-        'Use at least 22 characters, including an uppercase letter, a lowercase letter, a number, and a special character.'
+        'Use at least ' + MIN_PASSWORD_LENGTH + ' characters, including an uppercase letter, a lowercase letter, a number, and a special character.'
       );
       return;
     }
@@ -78,8 +81,6 @@ const Signup = ({ navigation, route }) => {
           },},
       });
 
-      console.log('[Signup] raw response:', JSON.stringify({ data, error }, null, 2));
-
       if (error) {
         showError('Signup failed', `${error.message} (status: ${error.status ?? 'n/a'}, code: ${error.code ?? 'n/a'})`);
         return;}
@@ -95,28 +96,9 @@ const Signup = ({ navigation, route }) => {
       }
 
       if (data.session) {
-        // Save account fields to users; profiles only stores the display name
-        // and avatar in the current database schema.
-        const { error: insertError } = await supabase
-          .from('users')
-          .upsert({
-            id: data.user.id,
-            full_name: fullName.trim(),
-            surname: surname.trim(),
-            phone: phone.trim(),
-            email: email.trim().toLowerCase(),
-            role: role,
-          }, { onConflict: 'id' });
-
-        if (insertError) {
-          console.log('[Signup] users table insert error:', insertError);
-          showError(
-            'Profile save failed',
-            `${insertError.message}. Aapka account ban gaya hai, lekin profile save nahi ho saki.`
-          );
-          return;
-        }
-
+        // The Auth trigger saves profiles and the legacy users row before
+        // signUp returns. Avoid a second client-side write that may be denied
+        // by RLS even though the secure trigger already saved the records.
         dispatch(setUser(data.user));
         dispatch(setRole(role));
 
@@ -155,21 +137,21 @@ const Signup = ({ navigation, route }) => {
             </View>
           ) : null}
 
-          <TextInput
+          <LocalizedTextInput
             style={styles.input}
             placeholder="First name"
             placeholderTextColor="#555"
             value={fullName}
             onChangeText={setFullName}
             autoCapitalize="words"/>
-          <TextInput
+          <LocalizedTextInput
             style={styles.input}
             placeholder="Surname"
             placeholderTextColor="#555"
             value={surname}
             onChangeText={setSurname}
             autoCapitalize="words" />
-          <TextInput
+          <LocalizedTextInput
             style={styles.input}
             placeholder="Phone number"
             placeholderTextColor="#555"
@@ -178,7 +160,7 @@ const Signup = ({ navigation, route }) => {
             keyboardType="number-pad"
             maxLength={11} />
 
-          <TextInput
+          <LocalizedTextInput
             style={styles.input}
             placeholder="Email address"
             placeholderTextColor="#555"
@@ -189,7 +171,7 @@ const Signup = ({ navigation, route }) => {
             autoCorrect={false} />
 
           <View style={styles.passwordContainer}>
-            <TextInput
+            <LocalizedTextInput
               style={styles.passwordInput}
               placeholder="Create password"
               placeholderTextColor="#555"
@@ -207,7 +189,7 @@ const Signup = ({ navigation, route }) => {
             </TouchableOpacity>
           </View>
           <Text style={styles.passwordHint}>
-            Password must be 22+ characters and include uppercase, lowercase, number, and special character.
+            Password must be at least {MIN_PASSWORD_LENGTH} characters and include uppercase, lowercase, number, and special character.
           </Text>
 
           <TouchableOpacity

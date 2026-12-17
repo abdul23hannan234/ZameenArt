@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { View, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, SafeAreaView, KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator } from 'react-native';
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
@@ -186,7 +187,7 @@ export default function CNICVerification({ navigation }) {
                 color='#6D4D35'/>
             </View>
 
-            <TextInput
+            <LocalizedTextInput
               style={styles.input}
               value={cnic}
               onChangeText={formatCNIC}

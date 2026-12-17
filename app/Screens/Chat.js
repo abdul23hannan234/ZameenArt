@@ -3,7 +3,6 @@ import {
   View,
   StyleSheet,
   SafeAreaView,
-  TextInput,
   TouchableOpacity,
   FlatList,
   Image,
@@ -11,6 +10,7 @@ import {
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
 import { MaterialCommunityIcons as Icon, Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../Theme/ThemeProvider';
@@ -157,8 +157,11 @@ const Chat = ({ navigation }) => {
   // realtime: koi bhi naya/updated message aaye to list refresh
   useEffect(() => {
     if (!me) return;
+    // Give every mount a unique topic. React can remount this screen before
+    // Supabase finishes removing the previous channel; reusing the same topic
+    // can return an already-subscribed channel and throw when .on() is called.
     const channel = supabase
-      .channel('chat-list-' + me)
+      .channel(`chat-list-${me}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => loadChats())
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversations' }, () => loadChats())
       .subscribe();
@@ -273,7 +276,7 @@ const Chat = ({ navigation }) => {
           darkMode && { backgroundColor: theme.card, borderColor: theme.border },
         ]}>
         <Icon name="magnify" size={28} color={darkMode ? theme.subText : '#666'} />
-        <TextInput
+        <LocalizedTextInput
           placeholder="Ask or Search"
           placeholderTextColor={darkMode ? theme.subText : '#666'}
           style={[styles.input, darkMode && { color: theme.text }]}
@@ -375,7 +378,7 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 6,
+    marginTop: 35,
     marginHorizontal: 16,
   },
 
@@ -387,9 +390,10 @@ const styles = StyleSheet.create({
   },
 
   headerTitle: {
+    marginTop: 20,
     marginLeft: 6,
     color: '#493628',
-    fontSize: 18,
+    fontSize: 28,
     fontWeight: '700',
   },
 

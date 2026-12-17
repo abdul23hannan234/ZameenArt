@@ -32,12 +32,16 @@ Deno.serve(async (request) => {
     });
     const { data: project, error: projectError } = await admin
       .from('project_requests')
-      .select('id, client_id, architect_id, project_type, location, plot_area, floors, bedrooms, bathrooms, deadline, budget, description, requirements')
+      .select('id, client_id, architect_id, payment_status, project_type, location, plot_area, floors, bedrooms, bathrooms, deadline, budget, description, requirements')
       .eq('id', requestId)
       .maybeSingle();
 
     if (projectError) throw projectError;
-    if (!project || project.client_id !== user.id) return json({ error: 'Request not found' }, 404);
+    const isAdmin = user.app_metadata?.role === 'admin';
+    if (!project || (project.client_id !== user.id && !isAdmin)) return json({ error: 'Request not found' }, 404);
+    if (project.payment_status !== 'approved') {
+      return json({ error: 'The request is not approved for the architect yet.' }, 409);
+    }
 
     const [{ data: clientProfile }, { data: tokens }, { data: settings }] = await Promise.all([
       admin.from('users').select('full_name, surname').eq('id', user.id).maybeSingle(),

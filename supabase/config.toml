@@ -1,0 +1,2 @@
+[functions.share-template]
+verify_jwt = false

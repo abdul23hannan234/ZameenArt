@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   ScrollView,
   SafeAreaView,
@@ -10,14 +9,15 @@ import {
   StatusBar,
   Modal,
   ActivityIndicator,
-  Alert,
   RefreshControl,
 } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigation } from '@react-navigation/native';
 import { supabase } from '@/Supabase';
+import Text from './ThemedText';
 //import { setProfileCompleted } from '../../redux/Slices/HomeDataSlice';
 
 /* =========================================================
@@ -37,8 +37,8 @@ import { supabase } from '@/Supabase';
 
    rejected_requests : id, request_id, architect_id, created_at
 
-   earnings          : id, architect_id, amount (numeric),
-                       created_at
+   outgoing_payments : architect_id, amount, status, received_at,
+                       sent_at, created_at
 
    notifications     : id, user_id, is_read (bool), created_at
 
@@ -129,6 +129,9 @@ const mapRequest = (row, clientMap = {}) => ({
       .find((name) => !isGenericClientName(name)) || 'Client',
   location: row.location || '-',
   budget: formatBudget(row.budget),
+  serviceAmount: row.service_amount == null ? null : formatBudget(row.service_amount),
+  requestedServices: Array.isArray(row.requested_services) ? row.requested_services : [],
+  serviceAreaMarla: row.service_area_marla == null ? null : Number(row.service_area_marla),
   time: timeAgo(row._notifCreatedAt || row.created_at),
   icon: row.icon || 'home-outline',
   projectType: row.project_type || '-',
@@ -171,6 +174,7 @@ const Freelancer = () => {
     avatar_url: '',
   });
   const [earnings, setEarnings] = useState({
+    totalReceived: 0,
     thisMonth: 0,
     lastMonth: 0,
   });
@@ -257,7 +261,7 @@ const Freelancer = () => {
         profRes,
         publicProfRes,
         accountProfRes,
-        earnRes,
+        payoutEarningsRes,
         ongoingRes,
         completedRes,
         notifRes,
@@ -268,6 +272,7 @@ const Freelancer = () => {
           .select('*')
           .eq('architect_id', userId)
           .eq('status', 'pending')
+          .eq('payment_status', 'approved')
           .order('created_at', { ascending: false }),
 
         // Notification rows are optional; use them for unread state when present.
@@ -302,12 +307,12 @@ const Freelancer = () => {
           .eq('id', userId)
           .maybeSingle(),
 
-        // pichle 2 mahine ki earnings
+        // Confirmed architect payouts are the source of earned income.
         supabase
-          .from('earnings')
-          .select('amount, created_at')
+          .from('outgoing_payments')
+          .select('amount, status, received_at, sent_at, created_at')
           .eq('architect_id', userId)
-          .gte('created_at', startLastMonth),
+          .order('created_at', { ascending: false }),
 
         // ongoing projects count
         supabase
@@ -353,6 +358,7 @@ const Freelancer = () => {
       });
 
       if (incomingReqRes.error) throw incomingReqRes.error;
+      if (payoutEarningsRes.error) throw payoutEarningsRes.error;
 
       // Requests (rejected wali nikaal kar); notification rows sirf read state ke liye.
       const rejectedIds = new Set((rejRes.data || []).map((r) => String(r.request_id)));
@@ -415,15 +421,21 @@ const Freelancer = () => {
 
       setRequests(visibleRows.map((row) => mapRequest(row, clientMap)));
 
-      // Earnings (this month vs last month)
+      // Earnings total includes every confirmed Admin payout; monthly figures
+      // remain available for the month-over-month comparison below.
+      let totalReceived = 0;
       let thisMonth = 0;
       let lastMonth = 0;
-      (earnRes.data || []).forEach((e) => {
+      (payoutEarningsRes.data || []).forEach((e) => {
+        if (String(e.status || '').toLowerCase() !== 'received') return;
         const amt = Number(e.amount) || 0;
-        if (e.created_at >= startThisMonth) thisMonth += amt;
+        totalReceived += amt;
+        const receivedAt = e.received_at || e.sent_at || e.created_at;
+        if (!receivedAt || receivedAt < startLastMonth) return;
+        if (receivedAt >= startThisMonth) thisMonth += amt;
         else lastMonth += amt;
       });
-      setEarnings({ thisMonth, lastMonth });
+      setEarnings({ totalReceived, thisMonth, lastMonth });
 
       // Stats
       setStats({
@@ -497,9 +509,16 @@ const Freelancer = () => {
       // sirf tab accept ho jab abhi bhi pending ho (koi aur pehle na le gaya ho)
       const { data, error } = await supabase
         .from('project_requests')
-        .update({ status: 'accepted', architect_id: userId })
+        .update({
+          status: 'accepted',
+          accepted_at: new Date().toISOString(),
+          architect_id: userId,
+          architect_response_status: 'accepted',
+          architect_response_at: new Date().toISOString(),
+        })
         .eq('id', selectedRequest.id)
         .eq('status', 'pending')
+        .eq('payment_status', 'approved')
         .select('id');
 
       if (error) throw error;
@@ -526,6 +545,16 @@ const Freelancer = () => {
     try {
       setActionLoading(true);
 
+      const { data: updatedRows, error: requestError } = await supabase.from('project_requests')
+        .update({ payment_status: 'refund_pending' })
+        .eq('id', selectedRequest.id)
+        .eq('architect_id', userId)
+        .eq('status', 'pending')
+        .eq('payment_status', 'approved')
+        .select('id');
+      if (requestError) throw requestError;
+      if (!updatedRows?.length) throw new Error('This request is no longer available.');
+
       const { error } = await supabase.from('rejected_requests').insert({
         request_id: selectedRequest.id,
         architect_id: userId,
@@ -538,7 +567,7 @@ const Freelancer = () => {
       setDetailModalVisible(false);
     } catch (err) {
       console.log('Reject error:', err?.message || err);
-      Alert.alert('Error', 'Request reject nahi ho saki. Dobara try karein.');
+      Alert.alert('Error', err?.message || 'Request reject nahi ho saki. Dobara try karein.');
     } finally {
       setActionLoading(false);
     }
@@ -572,13 +601,6 @@ const Freelancer = () => {
       if (error) console.log('Mark read error:', error.message);
     }
   };
-
-  // earnings growth
-  const growth =
-    earnings.lastMonth > 0
-      ? ((earnings.thisMonth - earnings.lastMonth) / earnings.lastMonth) * 100
-      : null;
-  const growthPositive = growth === null || growth >= 0;
 
   const locationLabel =
     [profileInfo.city, profileInfo.country].filter(Boolean).join(', ') || 'Location not set';
@@ -671,31 +693,12 @@ const Freelancer = () => {
         {/* EARNING CARD */}
         <View style={styles.earningCard}>
           <View>
-            <Text style={styles.earningTitle}>Earnings This Month</Text>
-            <Text style={styles.earningAmount}>{formatPKR(earnings.thisMonth)}</Text>
+            <Text style={styles.earningTitle}>Total Earnings</Text>
+            <Text style={styles.earningAmount}>{formatPKR(earnings.totalReceived)}</Text>
             <View style={styles.growthRow}>
-              {growth === null ? (
-                <Text style={[styles.growthText, { color: '#867772', marginLeft: 0 }]}>
-                  No data from last month
-                </Text>
-              ) : (
-                <>
-                  <Ionicons
-                    name={growthPositive ? 'trending-up' : 'trending-down'}
-                    size={14}
-                    color={growthPositive ? '#438A5E' : '#C0392B'}
-                  />
-                  <Text
-                    style={[
-                      styles.growthText,
-                      { color: growthPositive ? '#438A5E' : '#C0392B' },
-                    ]}
-                  >
-                    {Math.abs(growth).toFixed(0)}% {growthPositive ? 'up' : 'down'} from last
-                    month
-                  </Text>
-                </>
-              )}
+              <Text style={[styles.growthText, { color: '#867772', marginLeft: 0 }]}>
+                Received from Admin payouts
+              </Text>
             </View>
           </View>
 
@@ -911,6 +914,22 @@ const Freelancer = () => {
                 </View>
               </View>
 
+              {!!selectedRequest?.requestedServices?.length && (
+                <View style={styles.serviceAmountBox}>
+                  <Text style={styles.detailHeading}>Requested services and fees</Text>
+                  {selectedRequest.requestedServices.map((service) => (
+                    <View key={service.key || service.label} style={styles.serviceAmountRow}>
+                      <Text style={styles.serviceAmountLabel}>{service.label}</Text>
+                      <Text style={styles.serviceAmountValue}>{formatBudget(service.amount)}</Text>
+                    </View>
+                  ))}
+                  <View style={styles.serviceAmountTotal}>
+                    <Text style={styles.serviceAmountTotalLabel}>Total service amount</Text>
+                    <Text style={styles.serviceAmountTotalValue}>{selectedRequest.serviceAmount}</Text>
+                  </View>
+                </View>
+              )}
+
               <Text style={styles.detailHeading}>Project Description</Text>
               <View style={styles.descriptionBox}>
                 <Text style={styles.descriptionText}>
@@ -1044,7 +1063,7 @@ const styles = StyleSheet.create({
     marginHorizontal: -20,
     marginTop: -20,
     paddingHorizontal: 20,
-    paddingVertical: 8,
+    paddingVertical: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -1061,11 +1080,11 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   headerInfo: {
-    marginTop: 12,
+    marginTop: 22,
   },
   headerLogo: {
-    width: 46,
-    height: 46,
+    width: 66,
+    height: 66,
     marginRight: -8,
   },
   welcomeText: {
@@ -1465,6 +1484,31 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  serviceAmountBox: {
+    backgroundColor: '#F9F6F4',
+    borderRadius: 13,
+    padding: 12,
+    marginBottom: 15,
+    borderWidth: 1,
+    borderColor: '#E8E1D9',
+  },
+  serviceAmountRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 5,
+  },
+  serviceAmountLabel: { color: '#71645F', fontSize: 10, flex: 1 },
+  serviceAmountValue: { color: '#6D4D35', fontSize: 10, fontWeight: '700', marginLeft: 8 },
+  serviceAmountTotal: {
+    borderTopWidth: 1,
+    borderTopColor: '#E8E1D9',
+    marginTop: 5,
+    paddingTop: 9,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  serviceAmountTotalLabel: { color: '#3E2723', fontSize: 10, fontWeight: '800' },
+  serviceAmountTotalValue: { color: '#6D4D35', fontSize: 11, fontWeight: '800' },
   modalBudgetLabel: {
     color: '#DDCFCA',
     fontSize: 9,

@@ -1,68 +1,117 @@
-import React from "react";
-import { SafeAreaView, View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useCallback, useState } from "react";
+import { ActivityIndicator, Image, Modal, SafeAreaView, View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Text from './ThemedText';
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../Theme/ThemeProvider";
+import { useFocusEffect } from '@react-navigation/native';
+import { supabase } from '../../Supabase';
 
 const Earning = ({ navigation }) => {
   const { theme, darkMode } = useTheme();
-  // Dummy earnings data
-  const earningsData = [
-    {
-      id: "1",
-      projectName: "Modern House Design",
-      clientName: "Ahmed Khan",
-      totalFee: 25000,
-      received: 25000,
-      pending: 0,
-      date: "25 Aug 2026",
-      status: "Paid",
-    },
-    {
-      id: "2",
-      projectName: "Villa Exterior Design",
-      clientName: "Ali Raza",
-      totalFee: 18000,
-      received: 10000,
-      pending: 8000,
-      date: "20 Aug 2026",
-      status: "Partial",
-    },
-    {
-      id: "3",
-      projectName: "Office Interior Design",
-      clientName: "Usman Malik",
-      totalFee: 30000,
-      received: 0,
-      pending: 30000,
-      date: "15 Aug 2026",
-      status: "Pending",
-    },
-    {
-      id: "4",
-      projectName: "Residential Floor Plan",
-      clientName: "Hassan Ahmed",
-      totalFee: 22000,
-      received: 22000,
-      pending: 0,
-      date: "10 Aug 2026",
-      status: "Paid",
-    },
-  ];
+  const [earningsData, setEarningsData] = useState([]);
+  const [paymentAccounts, setPaymentAccounts] = useState([]);
+  const [selectedReceipt, setSelectedReceipt] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const loadEarnings = async () => {
+      setLoading(true);
+      setLoadError('');
+      try {
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError || !user) throw userError || new Error('Please sign in again.');
+
+        const [requestsResult, payoutsResult, accountsResult] = await Promise.all([
+          supabase.from('project_requests')
+            .select('id, project_type, client_name, requirements, budget, created_at, completed_at, work_completed_at')
+            .eq('architect_id', user.id)
+            .order('created_at', { ascending: false }),
+          supabase.from('outgoing_payments')
+            .select('id, project_id, amount, status, receipt_path, sent_at, received_at, created_at')
+            .eq('architect_id', user.id)
+            .order('created_at', { ascending: false }),
+          supabase.from('architect_payment_accounts')
+            .select('id, provider, account_title, account_number, iban')
+            .eq('architect_id', user.id)
+            .order('created_at', { ascending: false }),
+        ]);
+        if (!active) return;
+        if (accountsResult.error) throw accountsResult.error;
+
+        // Show the saved receiving account even if an earnings/receipt query
+        // needs a database migration or otherwise fails.
+        setPaymentAccounts(accountsResult.data || []);
+        if (requestsResult.error) throw requestsResult.error;
+        if (payoutsResult.error) throw payoutsResult.error;
+        const payoutsByRequest = new Map((payoutsResult.data || []).map((payout) => [String(payout.project_id), payout]));
+        const parseProjectFee = (requirements) => {
+          const match = String(requirements || '').match(/Total service amount:\s*PKR\s*([\d,]+(?:\.\d+)?)/i);
+          return match ? Number(match[1].replace(/,/g, '')) || 0 : 0;
+        };
+        const requestsById = new Map((requestsResult.data || []).map((request) => [String(request.id), request]));
+        // Only payouts actually recorded by the admin appear in architect earnings.
+        const projectIds = [...payoutsByRequest.keys()];
+        const rows = await Promise.all([...projectIds].map(async (projectId) => {
+          const request = requestsById.get(projectId);
+          const payout = payoutsByRequest.get(projectId);
+          const parsedFee = parseProjectFee(request?.requirements);
+          const payoutGross = Number(payout?.gross_amount);
+          const paidAmount = Number(payout?.amount);
+          const totalFee = (Number(request?.budget) > 0 ? Number(request.budget) : 0) || parsedFee || (Number.isFinite(payoutGross) && payoutGross > 0
+            ? payoutGross
+            : Number.isFinite(paidAmount) && paidAmount > 0
+              ? Math.round(paidAmount / 0.95)
+              : 0);
+          const netAmount = payout && Number.isFinite(paidAmount)
+            ? paidAmount
+            : Math.max(totalFee - Math.round(totalFee * 5) / 100, 0);
+          const commission = Math.max(totalFee - netAmount, 0);
+          const wasReceived = payout?.status === 'received';
+          let receiptUrl = '';
+          if (payout?.receipt_path) {
+            for (const bucket of ['settlement-receipts', 'project-payout-proofs']) {
+              const { data } = await supabase.storage.from(bucket).createSignedUrl(payout.receipt_path, 3600);
+              if (data?.signedUrl) {
+                receiptUrl = data.signedUrl;
+                break;
+              }
+            }
+          }
+          return {
+            id: projectId,
+            projectName: request?.project_type || 'Project',
+            clientName: request?.client_name || 'Client',
+            totalFee,
+            commission,
+            netAmount,
+            received: wasReceived ? netAmount : 0,
+            date: payout?.received_at || payout?.sent_at || payout?.created_at
+              ? new Date(payout.received_at || payout.sent_at || payout.created_at).toLocaleDateString()
+              : (request?.created_at ? new Date(request.created_at).toLocaleDateString() : '—'),
+            completedDate: request?.work_completed_at || request?.completed_at
+              ? new Date(request.work_completed_at || request.completed_at).toLocaleDateString()
+              : payout?.sent_at ? new Date(payout.sent_at).toLocaleDateString()
+              : '—',
+            status: payout?.status === 'received' ? 'Received' : 'Sent',
+            receiptUrl,
+          };
+        }));
+        setEarningsData(rows);
+      } catch (error) {
+        if (active) setLoadError(error?.message || 'Unable to load earnings. Please try again.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadEarnings();
+    return () => { active = false; };
+  }, []));
 
   // Calculate totals
-  const totalEarnings = earningsData.reduce(
-    (sum, item) => sum + item.totalFee,
-    0
-  );
-
   const receivedAmount = earningsData.reduce(
     (sum, item) => sum + item.received,
-    0
-  );
-
-  const pendingAmount = earningsData.reduce(
-    (sum, item) => sum + item.pending,
     0
   );
 
@@ -84,6 +133,32 @@ const Earning = ({ navigation }) => {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}>
+        <View style={[styles.accountSection, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={styles.accountSectionHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.accountSectionTitle}>Payment receiving account</Text>
+              <Text style={styles.accountSectionSubtitle}>Account where admin sends your project payout</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.accountEditButton}
+              onPress={() => navigation.navigate('ArchitectPaymentAccounts')}
+              accessibilityRole="button"
+              accessibilityLabel="Edit payment accounts">
+              <Ionicons name="create-outline" size={21} color="#A26E4F" />
+            </TouchableOpacity>
+          </View>
+          {loading ? <ActivityIndicator color="#A26E4F" style={{ paddingVertical: 12 }} /> : paymentAccounts.length ? paymentAccounts.map((account) => (
+            <View key={account.id} style={styles.receivingAccountRow}>
+              <Ionicons name={account.provider === 'UBL' ? 'business-outline' : 'phone-portrait-outline'} size={20} color="#A26E4F" />
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={styles.receivingProvider}>{account.provider}</Text>
+                <Text style={styles.receivingAccountText}>{account.account_title} · {account.account_number}</Text>
+                {account.iban ? <Text style={styles.receivingAccountText}>{account.iban}</Text> : null}
+              </View>
+            </View>
+          )) : <Text style={styles.emptyAccountText}>No receiving account added yet.</Text>}
+        </View>
+
         {/* Earnings Summary */}
         <Text style={styles.sectionTitle}>Earnings Summary</Text>
 
@@ -92,20 +167,20 @@ const Earning = ({ navigation }) => {
             <Ionicons name="wallet-outline" size={30} color="#A26E4F" />
           </View>
 
-          <Text style={styles.mainLabel}>Total Earnings</Text>
+          <Text style={styles.mainLabel}>Received from Admin payouts</Text>
 
           <Text style={styles.mainAmount}>
-            Rs. {totalEarnings.toLocaleString()}
+            Rs. {receivedAmount.toLocaleString()}
           </Text>
 
           <Text style={styles.mainSubText}>
-            Total amount earned through ZameenArt
+            Confirmed transfers sent by Admin after commission
           </Text>
         </View>
 
-        {/* Small Cards */}
+        {/* Received totals */}
         <View style={styles.row}>
-          <View style={[styles.smallCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={[styles.smallCard, { width: '100%' }, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             <View style={[styles.iconCircle, darkMode && { backgroundColor: theme.cardMuted }]}>
               <Ionicons name="checkmark-circle-outline" size={24} color="#A26E4F" />
             </View>
@@ -117,17 +192,6 @@ const Earning = ({ navigation }) => {
             </Text>
           </View>
 
-          <View style={[styles.smallCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <View style={[styles.iconCircle, darkMode && { backgroundColor: theme.cardMuted }]}>
-              <Ionicons name="time-outline" size={24} color="#A26E4F" />
-            </View>
-
-            <Text style={styles.smallTitle}>Pending</Text>
-
-            <Text style={styles.pendingAmount}>
-              Rs. {pendingAmount.toLocaleString()}
-            </Text>
-          </View>
         </View>
 
         {/* Projects Count */}
@@ -137,14 +201,14 @@ const Earning = ({ navigation }) => {
           </View>
 
           <View>
-            <Text style={styles.projectLabel}>Total Projects</Text>
+            <Text style={styles.projectLabel}>Projects with Admin payouts</Text>
             <Text style={styles.projectCount}>
               {earningsData.length} Projects
             </Text>
           </View>
         </View>
 
-        {/* Transaction History */}
+        {/* Architect payout history */}
         <View style={styles.historyHeader}>
           <Text style={styles.sectionTitle}>Earning History</Text>
 
@@ -153,7 +217,9 @@ const Earning = ({ navigation }) => {
           </Text>
         </View>
 
-        {earningsData.map((item) => (
+        {loading ? <ActivityIndicator color="#A26E4F" style={{ marginVertical: 24 }} /> : loadError ? (
+          <Text style={styles.emptyHistory}>{loadError}</Text>
+        ) : earningsData.length ? earningsData.map((item) => (
           <View key={item.id} style={[styles.earningCard, darkMode && { backgroundColor: theme.card, borderColor: theme.border }]}>
             {/* Top Row */}
             <View style={styles.cardTopRow}>
@@ -173,6 +239,9 @@ const Earning = ({ navigation }) => {
                   <Text style={styles.clientName}>
                     Client: {item.clientName}
                   </Text>
+                  <Text style={styles.completedProjectText}>
+                    Project completed · {item.completedDate}
+                  </Text>
                 </View>
               </View>
 
@@ -180,20 +249,16 @@ const Earning = ({ navigation }) => {
               <View
                 style={[
                   styles.statusBadge,
-                  item.status === "Paid"
+                  item.status === "Received" || item.status === "Paid"
                     ? styles.paidBadge
-                    : item.status === "Partial"
-                    ? styles.partialBadge
                     : styles.pendingBadge,
                   darkMode && { backgroundColor: theme.cardMuted },
                 ]} >
                 <Text
                   style={[
                     styles.statusText,
-                    item.status === "Paid"
+                    item.status === "Received" || item.status === "Paid"
                       ? styles.paidText
-                      : item.status === "Partial"
-                      ? styles.partialText
                       : styles.pendingText,
                   ]} >
                   {item.status}
@@ -211,6 +276,11 @@ const Earning = ({ navigation }) => {
             </View>
 
             {/* Amount Details */}
+            <View style={[styles.earnedSummary, darkMode && { backgroundColor: theme.cardMuted }]}>
+              <Text style={styles.earnedSummaryLabel}>Admin payout for this project</Text>
+              <Text style={styles.earnedSummaryAmount}>Rs. {item.netAmount.toLocaleString()}</Text>
+            </View>
+
             <View style={[styles.amountBox, darkMode && { backgroundColor: theme.cardMuted }]}>
               <View style={styles.amountItem}>
                 <Text style={styles.amountLabel}>Total Fee</Text>
@@ -222,23 +292,16 @@ const Earning = ({ navigation }) => {
               <View style={styles.verticalLine} />
 
               <View style={styles.amountItem}>
-                <Text style={styles.amountLabel}>Received</Text>
-                <Text style={styles.receivedText}>
-                  Rs. {item.received.toLocaleString()}
-                </Text>
-              </View>
-
-              <View style={styles.verticalLine} />
-
-              <View style={styles.amountItem}>
-                <Text style={styles.amountLabel}>Pending</Text>
-                <Text style={styles.pendingAmountText}>
-                  Rs. {item.pending.toLocaleString()}
-                </Text>
+                <Text style={styles.amountLabel}>Admin payout</Text>
+                <Text style={styles.receivedText}>Rs. {item.netAmount.toLocaleString()}</Text>
               </View>
             </View>
+            <Text style={styles.commissionLine}>Admin commission: Rs. {item.commission.toLocaleString()}</Text>
+            {item.receiptUrl ? <TouchableOpacity style={styles.payoutReceiptButton} onPress={() => setSelectedReceipt(item.receiptUrl)}>
+              <Ionicons name="receipt-outline" size={17} color="#FFFFFF" /><Text style={styles.payoutReceiptText}>View payment receipt</Text>
+            </TouchableOpacity> : null}
           </View>
-        ))}
+        )) : <Text style={styles.emptyHistory}>No earning or payment records yet.</Text>}
 
         {/* Bottom Note */}
         <View style={[styles.noteBox, darkMode && { backgroundColor: theme.card }]}>
@@ -248,11 +311,23 @@ const Earning = ({ navigation }) => {
             color="#A26E4F"/>
 
           <Text style={styles.noteText}>
-            Pending payments will be added to your received earnings once
-            the payment is completed by the client.
+            Admin sends your net payout after the project is completed. The transfer receipt will appear here once it is recorded.
           </Text>
         </View>
       </ScrollView>
+      <Modal visible={!!selectedReceipt} transparent animationType="fade" onRequestClose={() => setSelectedReceipt(null)}>
+        <View style={styles.receiptOverlay}>
+          <View style={[styles.receiptModal, darkMode && { backgroundColor: theme.card }]}>
+            <View style={styles.receiptModalHeader}>
+              <Text style={[styles.sectionTitle, { marginTop: 0, marginBottom: 0 }, darkMode && { color: theme.text }]}>Payout receipt</Text>
+              <TouchableOpacity onPress={() => setSelectedReceipt(null)} accessibilityLabel="Close receipt">
+                <Ionicons name="close-circle" size={28} color="#6D4D35" />
+              </TouchableOpacity>
+            </View>
+            {selectedReceipt ? <Image source={{ uri: selectedReceipt }} style={styles.receiptImage} resizeMode="contain" /> : null}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -269,6 +344,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 30,
   },
+
+  accountSection: {
+    marginTop: 16,
+    padding: 15,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E4E4E4',
+  },
+  accountSectionHeader: { flexDirection: 'row', alignItems: 'center' },
+  accountSectionTitle: { color: '#333333', fontSize: 15, fontWeight: '700' },
+  accountSectionSubtitle: { color: '#888888', fontSize: 11, marginTop: 3 },
+  accountEditButton: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F8F1ED', marginLeft: 10 },
+  receivingAccountRow: { flexDirection: 'row', alignItems: 'center', paddingTop: 13, marginTop: 12, borderTopWidth: 1, borderTopColor: '#EEE4DF' },
+  receivingProvider: { color: '#4A3A32', fontSize: 13, fontWeight: '700' },
+  receivingAccountText: { color: '#777777', fontSize: 12, marginTop: 3 },
+  emptyAccountText: { color: '#888888', fontSize: 12, paddingTop: 14 },
+  emptyHistory: { textAlign: 'center', color: '#888888', fontSize: 13, paddingVertical: 24, lineHeight: 20 },
+  completedProjectText: { color: '#27845B', fontSize: 11, fontWeight: '700', marginTop: 4 },
+  earnedSummary: { marginTop: 12, paddingVertical: 11, paddingHorizontal: 13, borderRadius: 11, backgroundColor: '#EAF5EE', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  earnedSummaryLabel: { color: '#466B53', fontSize: 12, fontWeight: '600', flex: 1 },
+  earnedSummaryAmount: { color: '#187647', fontSize: 15, fontWeight: '800', marginLeft: 8 },
+  commissionLine: { textAlign: 'center', color: '#806D61', fontSize: 11, marginTop: 10 },
+  payoutReceiptButton: { minHeight: 40, borderRadius: 10, backgroundColor: '#6D4D35', flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
+  payoutReceiptText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  receiptOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 18 },
+  receiptModal: { backgroundColor: '#FFFFFF', borderRadius: 17, padding: 15 },
+  receiptModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  receiptImage: { width: '100%', height: 430, backgroundColor: '#F4F1EF', borderRadius: 12 },
 
   /* Header */
   header: {
@@ -376,13 +480,6 @@ const styles = StyleSheet.create({
   },
 
   receivedAmount: {
-    fontSize: 19,
-    fontWeight: "700",
-    color: "#A26E4F",
-    marginTop: 3,
-  },
-
-  pendingAmount: {
     fontSize: 19,
     fontWeight: "700",
     color: "#A26E4F",

@@ -2,6 +2,68 @@
 -- Review and run in the listed order. Existing Supabase Edge Functions remain separate.
 
 -- ============================================================
+-- Admin bank accounts
+-- ============================================================
+
+-- Accounts entered in the admin Bank page are shown on the client
+-- Admin Accounts screen. Admin role must be assigned in trusted
+-- app_metadata by a server/admin process; never trust user_metadata.
+
+create table if not exists public.admin_accounts (
+  id uuid primary key default gen_random_uuid(),
+  account_title text not null,
+  bank_name text not null,
+  account_number text,
+  iban text,
+  branch_name text,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.admin_accounts enable row level security;
+revoke all on public.admin_accounts from anon, authenticated;
+grant select, insert, update, delete on public.admin_accounts to authenticated;
+
+drop policy if exists "Authenticated users can read active admin accounts" on public.admin_accounts;
+drop policy if exists "Admins can manage admin accounts" on public.admin_accounts;
+drop policy if exists "Admins can read all admin accounts" on public.admin_accounts;
+drop policy if exists "Admins can insert admin accounts" on public.admin_accounts;
+drop policy if exists "Admins can update admin accounts" on public.admin_accounts;
+drop policy if exists "Admins can delete admin accounts" on public.admin_accounts;
+
+create policy "Authenticated users can read active admin accounts"
+  on public.admin_accounts
+  for select
+  to authenticated
+  using (is_active = true);
+
+create policy "Admins can read all admin accounts"
+  on public.admin_accounts
+  for select
+  to authenticated
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+create policy "Admins can insert admin accounts"
+  on public.admin_accounts
+  for insert
+  to authenticated
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+create policy "Admins can update admin accounts"
+  on public.admin_accounts
+  for update
+  to authenticated
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+create policy "Admins can delete admin accounts"
+  on public.admin_accounts
+  for delete
+  to authenticated
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+-- ============================================================
 -- Source: profiles-setup.sql
 -- ============================================================
 
@@ -107,6 +169,12 @@ grant select on public.chat_profiles to authenticated;
 -- Run in Supabase Dashboard > SQL Editor.
 -- MyProfile saves the architect's project list as JSON in public_profile.portfolio.
 
+-- Profile and portfolio image URLs are shared with other app users, so this
+-- bucket must allow public reads. Uploads still require authenticated policies.
+insert into storage.buckets (id, name, public)
+values ('public-profile', 'public-profile', true)
+on conflict (id) do update set public = true;
+
 alter table public.public_profile
   add column if not exists portfolio jsonb not null default '[]'::jsonb;
 
@@ -198,17 +266,17 @@ alter table public.project_progress enable row level security;
 drop policy if exists "Project parties can read progress" on public.project_progress;
 create policy "Project parties can read progress"
   on public.project_progress for select to authenticated
-  using (auth.uid() = architect_id or auth.uid()::text = client_id);
+  using ((select auth.uid()) = architect_id or (select auth.uid())::text = client_id);
 
 drop policy if exists "Assigned architect can create progress" on public.project_progress;
 create policy "Assigned architect can create progress"
   on public.project_progress for insert to authenticated
   with check (
-    auth.uid() = architect_id
+    (select auth.uid()) = architect_id
     and exists (
       select 1 from public.project_requests as request
       where request.id = project_progress.project_id
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
         and request.client_id::text = project_progress.client_id
         and request.status in ('accepted', 'completed')
     )
@@ -217,13 +285,13 @@ create policy "Assigned architect can create progress"
 drop policy if exists "Assigned architect can update progress" on public.project_progress;
 create policy "Assigned architect can update progress"
   on public.project_progress for update to authenticated
-  using (auth.uid() = architect_id)
+  using ((select auth.uid()) = architect_id)
   with check (
-    auth.uid() = architect_id
+    (select auth.uid()) = architect_id
     and exists (
       select 1 from public.project_requests as request
       where request.id = project_progress.project_id
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
         and request.client_id::text = project_progress.client_id
         and request.status in ('accepted', 'completed')
     )
@@ -234,7 +302,7 @@ grant select, insert, update on public.project_progress to authenticated;
 create or replace function public.touch_project_progress_updated_at()
 returns trigger
 language plpgsql
-set search_path = public
+set search_path = ''
 as $$
 begin
   new.updated_at = now();
@@ -251,7 +319,7 @@ create or replace function public.create_project_progress_for_accepted_request()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 begin
   if new.status in ('accepted', 'completed') and new.architect_id is not null then
@@ -302,7 +370,7 @@ create policy "Project parties can view progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and (request.client_id = auth.uid() or request.architect_id = auth.uid())
+        and (request.client_id = (select auth.uid()) or request.architect_id = (select auth.uid()))
     )
   );
 
@@ -314,7 +382,7 @@ create policy "Assigned architect can upload progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
     )
   );
 
@@ -326,7 +394,7 @@ create policy "Assigned architect can update progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
     )
   );
 
@@ -338,7 +406,7 @@ create policy "Assigned architect can delete progress images"
     and exists (
       select 1 from public.project_requests as request
       where request.id::text = (storage.foldername(storage.objects.name))[1]
-        and request.architect_id = auth.uid()
+        and request.architect_id = (select auth.uid())
     )
   );
 
@@ -470,9 +538,8 @@ where request.client_id = account.id
 -- Source: template-client-read.sql
 -- ============================================================
 
--- Allow signed-in clients to read active design templates and their images.
--- The admin template editor can keep its existing insert/update/delete policies.
-
+-- Keep database rows private to signed-in app users. Public links are served
+-- individually by the share-template Edge Function using private share tokens.
 grant select on public.templates, public.template_images to authenticated;
 
 drop policy if exists "Clients can read active templates" on public.templates;
@@ -495,4 +562,51 @@ create policy "Clients can read images for active templates"
         and template.is_active = true
     )
   );
+
+-- Source: template-public-share.sql
+-- ============================================================
+
+create table if not exists public.template_public_shares (
+  share_token uuid primary key default gen_random_uuid(),
+  template_id uuid not null references public.templates(id) on delete cascade,
+  created_by uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists template_public_shares_template_id_idx
+  on public.template_public_shares (template_id);
+
+alter table public.template_public_shares enable row level security;
+revoke all on table public.template_public_shares from public, anon, authenticated;
+
+create or replace function public.create_template_public_share(p_template_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_share_token uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in to create a design share link.' using errcode = '42501';
+  end if;
+
+  insert into public.template_public_shares (template_id, created_by)
+  select template.id, auth.uid()
+  from public.templates as template
+  where template.id = p_template_id
+    and template.is_active = true
+  returning share_token into v_share_token;
+
+  if v_share_token is null then
+    raise exception 'This design is unavailable to share.' using errcode = 'P0002';
+  end if;
+
+  return v_share_token;
+end;
+$$;
+
+revoke all on function public.create_template_public_share(uuid) from public, anon;
+grant execute on function public.create_template_public_share(uuid) to authenticated;
 

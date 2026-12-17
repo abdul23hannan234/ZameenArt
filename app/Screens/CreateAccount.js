@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, TextInput, ImageBackground, Dimensions, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, ImageBackground, Dimensions, TouchableOpacity, StyleSheet } from 'react-native';
+import Alert from "../utils/LocalizedAlert";
+import LocalizedTextInput from "../components/LocalizedTextInput";
 import Text from './ThemedText';
   import { supabase } from '../../Supabase';
 
@@ -47,7 +49,7 @@ const [password, setPassword] = useState("");
         <View style={styles.container}>
           {/* Form */}
           <View style={styles.form}>
-            <TextInput
+            <LocalizedTextInput
               placeholder="Full name"
               placeholderTextColor="#3f3f3f"
               keyboardType="Asma "
@@ -55,7 +57,7 @@ const [password, setPassword] = useState("");
               value={fullName}
               onChangeText={setFullName}/>
 
-            <TextInput
+            <LocalizedTextInput
               placeholder="Email address"
               placeholderTextColor="#3f3f3f"
               keyboardType="email-address"
@@ -63,7 +65,7 @@ const [password, setPassword] = useState("");
               value={email}
               onChangeText={setEmail} />
 
-            <TextInput
+            <LocalizedTextInput
               placeholder="Create password"
               placeholderTextColor="#3f3f3f"
               secureTextEntry
