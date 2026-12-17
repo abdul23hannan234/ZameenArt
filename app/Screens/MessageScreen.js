@@ -19,11 +19,27 @@ import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../Theme/ThemeProvider';
-import { supabase } from '../../Supabase';
+import { supabase, supabaseKey, supabaseUrl } from '../../Supabase';
 import { playAlertSound } from '../utils/playAlertSound';
 
 const DEFAULT_AVATAR = 'https://cdn-icons-png.flaticon.com/512/149/149071.png';
 const STORAGE_BUCKET = 'chat-images'; // Supabase Storage mein public bucket banayein
+
+const addPublicGatewayKeyToShareLink = (value) => {
+  try {
+    const link = new URL(value);
+    if (
+      link.origin === supabaseUrl &&
+      link.pathname === '/functions/v1/share-template' &&
+      !link.searchParams.has('apikey')
+    ) {
+      link.searchParams.set('apikey', supabaseKey);
+    }
+    return link.toString();
+  } catch {
+    return value;
+  }
+};
 
 const formatTime = (iso) =>
   new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -382,7 +398,7 @@ const MessageScreen = ({ navigation, route }) => {
                 <Text
                   key={`link-${index}`}
                   accessibilityRole="link"
-                  onPress={() => Linking.openURL(url).catch(() => {
+                  onPress={() => Linking.openURL(addPublicGatewayKeyToShareLink(url)).catch(() => {
                     Alert.alert('Link unavailable', 'This link could not be opened. The shared page may not be published yet.');
                   })}
                   style={styles.messageLink}>
